@@ -8,7 +8,7 @@
 
 ACWD Water Usage Integration for Home Assistant
 
-**ha-acwd** imports your Alameda County Water District (ACWD) water usage into Home Assistant, including hourly usage for the Energy Dashboard. Install it from HACS.
+**ha-acwd** imports your Alameda County Water District (ACWD) water usage into Home Assistant, including hourly usage for the Energy Dashboard. Install it from the Marketplace (HACS on Home Assistant before 2026.11).
 
 [![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=funkadelic&repository=ha-acwd&category=integration)
 
@@ -27,7 +27,7 @@ After ACWD deployed [AMI (Advanced Metering Infrastructure) smart meters](https:
 
 ## Quick Start
 
-1. **Install via HACS** (see [INSTALLATION.md](INSTALLATION.md) for detailed instructions)
+1. **Install via the Marketplace or HACS** (see [INSTALLATION.md](INSTALLATION.md) for detailed instructions)
 2. **Add Integration** in Settings → Devices & Services
 3. **Enter your ACWD portal credentials** (saved in Home Assistant's integration settings)
 4. **Add to Energy Dashboard** - Use the "ACWD Water Hourly Usage - Meter xxxxxxxxx" statistic for consumption and "ACWD Water Hourly Cost - Meter xxxxxxxxx" for cost (see [Water Cost](#water-cost))
@@ -75,7 +75,7 @@ Cost history starts the day before you install or upgrade.
 
 See [INSTALLATION.md](INSTALLATION.md) for complete setup instructions including:
 
-- HACS installation (recommended)
+- Marketplace or HACS installation (recommended)
 - Manual installation
 - Energy Dashboard configuration
 - Hourly data import (automatic & manual)
