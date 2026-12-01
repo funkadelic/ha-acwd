@@ -14,7 +14,7 @@ Click the badge above, and it will:
 2. Navigate to the ACWD Water Usage integration
 3. Allow you to download and install with one click
 
-Then restart Home Assistant and proceed to [Configuration](#configuration).
+With the Marketplace, the setup flow opens right after install, with no restart. With HACS, restart Home Assistant and proceed to [Configuration](#configuration).
 
 ## Marketplace or HACS Installation (Alternative Method)
 
@@ -28,15 +28,14 @@ ACWD Water Usage is in the default store, so there is no custom repository to ad
 ### Steps
 
 1. **Install the Integration**
-   - On Home Assistant 2026.11 and later, go to **Settings → Marketplace**, search for "ACWD Water Usage", open it, and select **Install**
-   - On older versions, open HACS from the sidebar, search for "ACWD Water Usage", open it, and select **Download**
-   - Restart Home Assistant
+   - On Home Assistant 2026.11 and later, go to **Settings → Marketplace**, search for "ACWD Water Usage", open it, and select **Install**. The setup flow opens right away, with no restart.
+   - On older versions, open HACS from the sidebar, search for "ACWD Water Usage", open it, select **Download**, then restart Home Assistant
 
 2. **Proceed to Configuration** (see below)
 
 ## Configuration
 
-After installing via either method above:
+If the Marketplace already opened the setup flow, skip to step 4. Otherwise:
 
 1. Go to **Settings → Devices & Services**
 2. Click **"+ Add Integration"**
