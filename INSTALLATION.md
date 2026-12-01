@@ -10,39 +10,32 @@ The fastest way to install is the "My Home Assistant" link:
 
 Click the badge above, and it will:
 
-1. Open HACS directly in your Home Assistant instance
+1. Open the Marketplace (or HACS on Home Assistant before 2026.11) in your Home Assistant instance
 2. Navigate to the ACWD Water Usage integration
 3. Allow you to download and install with one click
 
-Then restart Home Assistant and proceed to [Configuration](#configuration).
+With the Marketplace, the setup flow opens right after install, with no restart. With HACS, restart Home Assistant and proceed to [Configuration](#configuration).
 
-## HACS Installation (Alternative Method)
+## Marketplace or HACS Installation (Alternative Method)
+
+ACWD Water Usage is in the default store, so there is no custom repository to add.
 
 ### Prerequisites
 
 - Home Assistant 2026.3.0 or newer
-- HACS installed
+- On Home Assistant before 2026.11, HACS installed
 
 ### Steps
 
-1. **Add Custom Repository**
-   - Open HACS
-   - Click the three dots menu (top right)
-   - Select "Custom repositories"
-   - Add repository URL: `https://github.com/funkadelic/ha-acwd`
-   - Category: "Integration"
-   - Click "Add"
+1. **Install the Integration**
+   - On Home Assistant 2026.11 and later, go to **Settings → Marketplace**, search for "ACWD Water Usage", open it, and select **Install**. The setup flow opens right away, with no restart.
+   - On older versions, open HACS from the sidebar, search for "ACWD Water Usage", open it, select **Download**, then restart Home Assistant
 
-2. **Install the Integration**
-   - From the HACS search bar, search for "ACWD Water Usage"
-   - Click "Download" from either the three dots menu (top right) or the Download button at the bottom right
-   - Restart Home Assistant
-
-3. **Proceed to Configuration** (see below)
+2. **Proceed to Configuration** (see below)
 
 ## Configuration
 
-After installing via either method above:
+If the Marketplace already opened the setup flow, skip to step 4. Otherwise:
 
 1. Go to **Settings → Devices & Services**
 2. Click **"+ Add Integration"**
