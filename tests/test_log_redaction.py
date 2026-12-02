@@ -7,6 +7,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from custom_components.acwd.acwd_api import MfaRequired
+from custom_components.acwd.const import MFA_CHANNEL_EMAIL
 from tests.helpers import make_client as _make_client
 from tests.test_acwd_api import _login_page_response, _update_state_response, _validate_login_response
 
@@ -66,3 +67,48 @@ def test_challenged_login_logs_no_contact_data(caplog):
     for needle in NEEDLES:
         assert needle not in str(exc.value)
         assert needle not in repr(exc.value)
+
+
+CODE = "123456"
+LEAKY_MESSAGE = f"Code sent to {PHONE} and {EMAIL}"
+
+
+def _json_resp(inner):
+    resp = MagicMock()
+    resp.status_code = 200
+    resp.json.return_value = {"d": json.dumps(inner)}
+    return resp
+
+
+def _auth_page():
+    resp = MagicMock()
+    resp.status_code = 200
+    resp.text = '<input id="hdnCSRFToken" value="csrf_auth"/>'
+    return resp
+
+
+@pytest.mark.parametrize("status", ["1", "0"])
+def test_send_code_never_logs_message_or_masked_values(status, caplog):
+    client = _make_client()
+    body = _json_resp({"dtResponse": [{"Status": status, "Message": LEAKY_MESSAGE}]})
+    with (
+        caplog.at_level(logging.DEBUG),
+        patch.object(client.session, "get", return_value=_auth_page()),
+        patch.object(client.session, "post", return_value=body),
+    ):
+        client.send_code(MFA_CHANNEL_EMAIL)
+    _assert_clean(caplog)
+
+
+def test_verify_code_never_logs_code_or_message(caplog):
+    client = _make_client()
+    client._mfa_channel = MFA_CHANNEL_EMAIL
+    body = _json_resp({"dtResponse": [{"Message": LEAKY_MESSAGE}]})
+    with (
+        caplog.at_level(logging.DEBUG),
+        patch.object(client.session, "get", return_value=_auth_page()),
+        patch.object(client.session, "post", return_value=body),
+    ):
+        assert client.verify_code(CODE) is False
+    _assert_clean(caplog)
+    assert CODE not in caplog.text

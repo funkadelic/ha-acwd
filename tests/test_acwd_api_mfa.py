@@ -10,8 +10,8 @@ import pytest
 import requests
 from requests.cookies import extract_cookies_to_jar
 
-from custom_components.acwd.acwd_api import MfaRequired
-from custom_components.acwd.const import MFA_CHANNEL_EMAIL
+from custom_components.acwd.acwd_api import MfaRequired, SessionExpired
+from custom_components.acwd.const import MFA_CHANNEL_EMAIL, MFA_CHANNEL_SMS
 from tests.helpers import make_client as _make_client
 from tests.helpers import make_logged_in_client as _make_logged_in_client
 from tests.test_acwd_api import (
@@ -276,3 +276,199 @@ class TestCodeLogin:
         for method in ("CreateTwoFactorAuthenticationToken", "VerifyTwoFactorAuthenticationTokenAsync"):
             at = events.index(("POST", method))
             assert events[at - 1] == ("GET", "Authentication.aspx")
+
+
+def _raw_resp(body=None, status=200, json_error=False):
+    resp = MagicMock()
+    resp.status_code = status
+    if json_error:
+        resp.json.side_effect = ValueError("not json")
+    else:
+        resp.json.return_value = body
+    return resp
+
+
+def _sent_client(post_response, channel=MFA_CHANNEL_EMAIL):
+    """Client that has already sent a code; the next POST returns post_response."""
+    client = _make_client()
+    client._mfa_channel = channel
+    return (
+        client,
+        patch.object(client.session, "post", return_value=post_response),
+        patch.object(client.session, "get", return_value=_auth_page("csrf_auth")),
+    )
+
+
+class TestSendCode:
+    @pytest.mark.parametrize("channel", [0, 3, "1"])
+    def test_send_code_rejects_unknown_channel(self, channel):
+        client = _make_client()
+        with (
+            patch.object(client.session, "get") as get,
+            patch.object(client.session, "post") as post,
+            pytest.raises(ValueError),
+        ):
+            client.send_code(channel)
+        get.assert_not_called()
+        post.assert_not_called()
+
+    def test_send_code_sms_body(self):
+        client = _make_client()
+        with (
+            patch.object(client.session, "get", return_value=_auth_page("t")),
+            patch.object(client.session, "post", return_value=_json_resp(SEND_OK)) as post,
+        ):
+            assert client.send_code(MFA_CHANNEL_SMS) is True
+        assert post.call_args.kwargs["json"] == {"authenticationType": 1, "isEdgeBrowser": False}
+
+    def test_send_code_status_not_one_is_false(self):
+        client, post, get = _sent_client(_json_resp({"dtResponse": [{"Status": "0", "Message": "no"}]}))
+        with post, get:
+            assert client.send_code(MFA_CHANNEL_SMS) is False
+
+    def test_send_code_non_200_is_false(self):
+        client, post, get = _sent_client(_raw_resp(status=500))
+        with post, get:
+            assert client.send_code(MFA_CHANNEL_SMS) is False
+
+    def test_send_code_session_expired_raises(self):
+        client, post, get = _sent_client(_raw_resp({"d": "SessionExpired"}))
+        with post, get, pytest.raises(SessionExpired):
+            client.send_code(MFA_CHANNEL_SMS)
+
+    @pytest.mark.parametrize(
+        "resp",
+        [
+            _raw_resp({"d": "not json"}),
+            _raw_resp({"d": json.dumps({"other": 1})}),
+            _raw_resp({"d": json.dumps({"dtResponse": []})}),
+            _raw_resp(json_error=True),
+        ],
+        ids=["non_json_d", "no_dtresponse", "empty_dtresponse", "json_raises"],
+    )
+    def test_send_code_malformed_response_is_false(self, resp):
+        client, post, get = _sent_client(resp)
+        with post, get:
+            assert client.send_code(MFA_CHANNEL_SMS) is False
+
+    @pytest.mark.parametrize("error", [requests.Timeout("t"), requests.ConnectionError("c")], ids=["timeout", "connection"])
+    def test_send_code_network_errors_propagate(self, error):
+        client = _make_client()
+        with (
+            patch.object(client.session, "get", return_value=_auth_page("t")),
+            patch.object(client.session, "post", side_effect=error),
+            pytest.raises(type(error)),
+        ):
+            client.send_code(MFA_CHANNEL_SMS)
+
+
+class TestVerifyCode:
+    def test_verify_code_before_send_code_raises(self):
+        client = _make_client()
+        with (
+            patch.object(client.session, "get") as get,
+            patch.object(client.session, "post") as post,
+            pytest.raises(RuntimeError),
+        ):
+            client.verify_code("123456")
+        get.assert_not_called()
+        post.assert_not_called()
+
+    @pytest.mark.parametrize("code", ["", "   "])
+    def test_verify_code_empty_code_raises(self, code):
+        client = _make_client()
+        client._mfa_channel = MFA_CHANNEL_EMAIL
+        with (
+            patch.object(client.session, "get") as get,
+            patch.object(client.session, "post") as post,
+            pytest.raises(ValueError),
+        ):
+            client.verify_code(code)
+        get.assert_not_called()
+        post.assert_not_called()
+
+    def test_verify_code_wrong_code_is_false_and_retryable(self):
+        client = _make_client()
+        client._mfa_channel = MFA_CHANNEL_EMAIL
+        rejected = _json_resp({"dtResponse": [{"Message": "Invalid code"}]})
+        with (
+            patch.object(client.session, "get", side_effect=_code_login_get),
+            patch.object(client.session, "post", side_effect=[rejected, _json_resp(VERIFY_OK)]),
+        ):
+            assert client.verify_code("000000") is False
+            assert client.logged_in is False
+            assert client.user_info == {}
+            assert client.verify_code("123456") is True
+        assert client.logged_in is True
+
+    def test_verify_code_lockout_is_false(self):
+        lockout = _json_resp({"dtResponse": [{"Message": "You exceeded the number of verification attempts."}]})
+        client, post, get = _sent_client(lockout)
+        with post, get:
+            assert client.verify_code("123456") is False
+        assert client.logged_in is False
+
+    def test_verify_code_session_expired_raises(self):
+        client, post, get = _sent_client(_raw_resp({"d": "SessionExpired"}))
+        with post, get, pytest.raises(SessionExpired):
+            client.verify_code("123456")
+
+    def test_verify_code_non_200_is_false(self):
+        client, post, get = _sent_client(_raw_resp(status=500))
+        with post, get:
+            assert client.verify_code("123456") is False
+
+    def test_verify_code_non_json_is_false(self):
+        client, post, get = _sent_client(_raw_resp({"d": "not json"}))
+        with post, get:
+            assert client.verify_code("123456") is False
+
+    def test_verify_code_unparseable_success_body_is_false(self):
+        client, post, get = _sent_client(_json_resp([{"Other": "x"}]))
+        with post, get:
+            assert client.verify_code("123456") is False
+        assert client.logged_in is False
+
+    @pytest.mark.parametrize("channel", [MFA_CHANNEL_SMS, MFA_CHANNEL_EMAIL])
+    def test_verify_code_uses_channel_chosen_at_send_code(self, channel):
+        client = _make_client()
+        events = []
+        with (
+            patch.object(client.session, "get", side_effect=lambda url, **kw: _code_login_get(url, events, **kw)),
+            patch.object(client.session, "post", side_effect=lambda url, **kw: _code_login_post(url, events, **kw)) as post,
+        ):
+            assert client.send_code(channel) is True
+            assert client.verify_code("123456") is True
+        bodies = [c.kwargs["json"] for c in post.call_args_list]
+        assert [b["authenticationType"] for b in bodies] == [channel, channel]
+
+    def test_verify_code_posts_once_per_call(self):
+        client, post, get = _sent_client(_json_resp({"dtResponse": [{"Message": "Invalid code"}]}))
+        with post as mock_post, get:
+            assert client.verify_code("000000") is False
+        assert mock_post.call_count == 1
+
+    @pytest.mark.parametrize("error", [requests.Timeout("t"), requests.ConnectionError("c")], ids=["timeout", "connection"])
+    def test_verify_code_network_errors_propagate(self, error):
+        client = _make_client()
+        client._mfa_channel = MFA_CHANNEL_EMAIL
+        with (
+            patch.object(client.session, "get", return_value=_auth_page("t")),
+            patch.object(client.session, "post", side_effect=error),
+            pytest.raises(type(error)),
+        ):
+            client.verify_code("123456")
+
+
+class TestLoginNeverSendsCode:
+    def test_login_alone_never_triggers_send_code(self):
+        client = _make_client()
+        events = []
+        with (
+            patch.object(client.session, "get", side_effect=lambda url, **kw: _code_login_get(url, events, **kw)),
+            patch.object(client.session, "post", side_effect=lambda url, **kw: _code_login_post(url, events, **kw)) as post,
+            pytest.raises(MfaRequired),
+        ):
+            client.login()
+        assert not any("Authentication.aspx" in c.args[0] for c in post.call_args_list)
+        assert not any(name == "Authentication.aspx" for _, name in events)
