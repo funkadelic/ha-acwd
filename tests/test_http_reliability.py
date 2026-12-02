@@ -95,16 +95,6 @@ def _setup_service_handler_mocks():
     return hass, entry, coordinator
 
 
-def _make_failing_client_patch(error):
-    """Return a patch context manager for ACWDClient that fails on login."""
-    mock_client = MagicMock()
-    mock_client.login.side_effect = error
-    mock_client.logout.return_value = None
-
-    patcher = patch("custom_components.acwd.ACWDClient", return_value=mock_client)
-    return patcher
-
-
 # ---------------------------------------------------------------------------
 # Task 1: const.py and acwd_api.py timeout behaviour
 # ---------------------------------------------------------------------------
@@ -408,7 +398,8 @@ class TestServiceHandlerNetworkErrors:
 
         import custom_components.acwd as acwd_module
 
-        hass, _, _ = _setup_service_handler_mocks()
+        hass, _, coordinator = _setup_service_handler_mocks()
+        coordinator.client.get_usage_data.side_effect = error
 
         call = MagicMock()
         call.hass = hass
@@ -416,7 +407,7 @@ class TestServiceHandlerNetworkErrors:
 
         handler = getattr(acwd_module, handler_name)
 
-        with _make_failing_client_patch(error), pytest.raises(HomeAssistantError) as exc_info:
+        with pytest.raises(HomeAssistantError) as exc_info:
             await handler(call)
 
         assert str(exc_info.value).startswith("Network error communicating with ACWD portal")

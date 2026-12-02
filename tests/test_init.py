@@ -6,17 +6,20 @@ implemented in Phase 2 Plan 02.
 
 import asyncio
 import datetime
+from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock, MagicMock, Mock, call, patch
 
 import pytest
 import requests
 from homeassistant.config_entries import ConfigEntryState, current_entry
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady, HomeAssistantError, ServiceValidationError
+from homeassistant.helpers.update_coordinator import UpdateFailed
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.acwd import (
     DOMAIN,
+    ERROR_LOGIN_FAILED,
     PLATFORMS,
     SERVICE_IMPORT_DAILY,
     SERVICE_IMPORT_HOURLY,
@@ -33,6 +36,14 @@ from tests.helpers import make_mock_entry as _make_mock_entry
 from tests.helpers import make_mock_hass as _make_mock_hass
 from tests.test_acwd_api import _bind_meter_response, _load_water_usage_response, _usage_page_response
 from tests.test_acwd_api_mfa import BILLING, _code_login_get, _code_login_post
+
+
+@asynccontextmanager
+async def _failed_login_session():
+    """Stand in for a coordinator session whose login was rejected."""
+    raise UpdateFailed(ERROR_LOGIN_FAILED)
+    yield  # pragma: no cover
+
 
 # ---------------------------------------------------------------------------
 # SRVC-01: Domain-level service registration
@@ -250,32 +261,27 @@ class TestServiceValidation:
         call_obj.data = {"date": past_date, "granularity": "hourly"}
 
         with (
-            patch("custom_components.acwd.ACWDClient") as mock_client_cls,
             patch(
                 "custom_components.acwd.async_import_hourly_statistics",
                 new_callable=AsyncMock,
             ) as mock_import,
             patch("custom_components.acwd.local_midnight") as mock_midnight,
         ):
-            mock_client = MagicMock()
-            mock_client.login.return_value = True
+            mock_client = coordinator.client
             mock_client.get_usage_data.return_value = {"objUsageGenerationResultSetTwo": hourly_records}
             mock_client.meter_number = "230057301"
-            mock_client.logout.return_value = None
-            mock_client_cls.return_value = mock_client
 
             await handle_import_hourly(call_obj)
 
-            mock_client_cls.assert_called_once_with("test_user", "test_pass")
             mock_client.get_usage_data.assert_called_once_with("H", None, None, past_date.strftime(DATE_FORMAT_SLASH_MDY), "H")
             mock_midnight.assert_called_once_with(past_date)
             mock_import.assert_called_once_with(
                 hass, "230057301", hourly_records, mock_midnight.return_value, DEFAULT_RATE_PER_UNIT
             )
-            mock_client.logout.assert_called_once()
+            mock_client.logout.assert_not_called()
 
     async def test_entry_id_selects_matching_coordinator_credentials(self):
-        """entry_id in call.data picks the matching coordinator, whose credentials are used to log in."""
+        """entry_id in call.data picks the matching coordinator, whose client serves the call."""
 
         hass = _make_mock_hass()
         entry_a = _make_mock_entry("entry_a")
@@ -292,24 +298,21 @@ class TestServiceValidation:
         call_obj.data = {"date": past_date, "granularity": "hourly", "entry_id": "entry_b"}
 
         with (
-            patch("custom_components.acwd.ACWDClient") as mock_client_cls,
             patch(
                 "custom_components.acwd.async_import_hourly_statistics",
                 new_callable=AsyncMock,
             ),
         ):
-            mock_client = MagicMock()
-            mock_client.login.return_value = True
+            mock_client = coordinator_b.client
             mock_client.get_usage_data.return_value = {
                 "objUsageGenerationResultSetTwo": [{"Hourly": "12:00 AM", "UsageValue": 1.0}]
             }
             mock_client.meter_number = "230057301"
-            mock_client.logout.return_value = None
-            mock_client_cls.return_value = mock_client
 
             await handle_import_hourly(call_obj)
 
-            mock_client_cls.assert_called_once_with("user_b", "pass_b")
+            coordinator_b.client.get_usage_data.assert_called_once()
+            coordinator_a.client.get_usage_data.assert_not_called()
 
     async def test_no_config_raises_error(self):
         """When hass.data has no DOMAIN entry, handler raises HomeAssistantError."""
@@ -357,20 +360,16 @@ class TestServiceValidation:
         call_obj.data = {"start_date": same_date, "end_date": same_date}
 
         with (
-            patch("custom_components.acwd.ACWDClient") as mock_client_cls,
             patch(
                 "custom_components.acwd.async_import_daily_statistics",
                 new_callable=AsyncMock,
             ),
         ):
-            mock_client = MagicMock()
-            mock_client.login.return_value = True
+            mock_client = coordinator.client
             mock_client.meter_number = "230057301"
             mock_client.get_usage_data.return_value = {
                 "objUsageGenerationResultSetTwo": [{"Date": "12/05/2025", "UsageValue": 50.0}]
             }
-            mock_client.logout.return_value = None
-            mock_client_cls.return_value = mock_client
 
             await handle_import_daily(call_obj)
 
@@ -390,30 +389,25 @@ class TestServiceValidation:
         call_obj.data = {"start_date": start_date, "end_date": end_date}
 
         with (
-            patch("custom_components.acwd.ACWDClient") as mock_client_cls,
             patch(
                 "custom_components.acwd.async_import_daily_statistics",
                 new_callable=AsyncMock,
             ) as mock_import_daily,
         ):
-            mock_client = MagicMock()
-            mock_client.login.return_value = True
+            mock_client = coordinator.client
             mock_client.meter_number = "230057301"
             mock_client.get_usage_data.return_value = {"objUsageGenerationResultSetTwo": daily_records}
-            mock_client.logout.return_value = None
-            mock_client_cls.return_value = mock_client
 
             await handle_import_daily(call_obj)
 
-            mock_client_cls.assert_called_once_with("test_user", "test_pass")
             mock_client.get_usage_data.assert_called_once_with(
                 "D", start_date.strftime(DATE_FORMAT_SLASH_MDY), end_date.strftime(DATE_FORMAT_SLASH_MDY)
             )
             mock_import_daily.assert_called_once_with(hass, "230057301", daily_records)
-            mock_client.logout.assert_called_once()
+            mock_client.logout.assert_not_called()
 
     async def test_daily_entry_id_selects_matching_coordinator_credentials(self):
-        """entry_id in call.data picks the matching coordinator, whose credentials are used to log in."""
+        """entry_id in call.data picks the matching coordinator, whose client serves the call."""
 
         hass = _make_mock_hass()
         entry_a = _make_mock_entry("entry_a")
@@ -433,24 +427,21 @@ class TestServiceValidation:
         }
 
         with (
-            patch("custom_components.acwd.ACWDClient") as mock_client_cls,
             patch(
                 "custom_components.acwd.async_import_daily_statistics",
                 new_callable=AsyncMock,
             ),
         ):
-            mock_client = MagicMock()
-            mock_client.login.return_value = True
+            mock_client = coordinator_b.client
             mock_client.meter_number = "230057301"
             mock_client.get_usage_data.return_value = {
                 "objUsageGenerationResultSetTwo": [{"Date": "12/01/2025", "UsageValue": 50.0}]
             }
-            mock_client.logout.return_value = None
-            mock_client_cls.return_value = mock_client
 
             await handle_import_daily(call_obj)
 
-            mock_client_cls.assert_called_once_with("user_b", "pass_b")
+            coordinator_b.client.get_usage_data.assert_called_once()
+            coordinator_a.client.get_usage_data.assert_not_called()
 
 
 # ---------------------------------------------------------------------------
@@ -524,14 +515,10 @@ class TestHandleImportHourlyErrors:
         call.hass = hass
         call.data = {"date": past_date, "granularity": "hourly"}
 
-        with patch("custom_components.acwd.ACWDClient") as mock_client_cls:
-            mock_client = MagicMock()
-            mock_client.login.return_value = False
-            mock_client.logout.return_value = None
-            mock_client_cls.return_value = mock_client
+        coordinator.async_session = _failed_login_session
 
-            with pytest.raises(HomeAssistantError, match="Failed to login"):
-                await handle_import_hourly(call)
+        with pytest.raises(HomeAssistantError, match="Failed to login"):
+            await handle_import_hourly(call)
 
     async def test_no_data_returned_raises_error(self):
         """API returning None raises HomeAssistantError."""
@@ -546,15 +533,11 @@ class TestHandleImportHourlyErrors:
         call.hass = hass
         call.data = {"date": past_date, "granularity": "hourly"}
 
-        with patch("custom_components.acwd.ACWDClient") as mock_client_cls:
-            mock_client = MagicMock()
-            mock_client.login.return_value = True
-            mock_client.get_usage_data.return_value = None
-            mock_client.logout.return_value = None
-            mock_client_cls.return_value = mock_client
+        mock_client = coordinator.client
+        mock_client.get_usage_data.return_value = None
 
-            with pytest.raises(HomeAssistantError, match="No data returned"):
-                await handle_import_hourly(call)
+        with pytest.raises(HomeAssistantError, match="No data returned"):
+            await handle_import_hourly(call)
 
     async def test_no_meter_number_raises_error(self):
         """Missing meter number raises HomeAssistantError."""
@@ -569,18 +552,12 @@ class TestHandleImportHourlyErrors:
         call.hass = hass
         call.data = {"date": past_date, "granularity": "hourly"}
 
-        with patch("custom_components.acwd.ACWDClient") as mock_client_cls:
-            mock_client = MagicMock()
-            mock_client.login.return_value = True
-            mock_client.get_usage_data.return_value = {
-                "objUsageGenerationResultSetTwo": [{"Hourly": "12:00 AM", "UsageValue": 1.0}]
-            }
-            mock_client.meter_number = None
-            mock_client.logout.return_value = None
-            mock_client_cls.return_value = mock_client
+        mock_client = coordinator.client
+        mock_client.get_usage_data.return_value = {"objUsageGenerationResultSetTwo": [{"Hourly": "12:00 AM", "UsageValue": 1.0}]}
+        mock_client.meter_number = None
 
-            with pytest.raises(HomeAssistantError, match="Meter number not available"):
-                await handle_import_hourly(call)
+        with pytest.raises(HomeAssistantError, match="Meter number not available"):
+            await handle_import_hourly(call)
 
     async def test_no_hourly_records_raises_error(self):
         """Empty hourly records list raises HomeAssistantError."""
@@ -595,16 +572,12 @@ class TestHandleImportHourlyErrors:
         call.hass = hass
         call.data = {"date": past_date, "granularity": "hourly"}
 
-        with patch("custom_components.acwd.ACWDClient") as mock_client_cls:
-            mock_client = MagicMock()
-            mock_client.login.return_value = True
-            mock_client.get_usage_data.return_value = {"objUsageGenerationResultSetTwo": []}
-            mock_client.meter_number = "230057301"
-            mock_client.logout.return_value = None
-            mock_client_cls.return_value = mock_client
+        mock_client = coordinator.client
+        mock_client.get_usage_data.return_value = {"objUsageGenerationResultSetTwo": []}
+        mock_client.meter_number = "230057301"
 
-            with pytest.raises(HomeAssistantError, match="No hourly data available"):
-                await handle_import_hourly(call)
+        with pytest.raises(HomeAssistantError, match="No hourly data available"):
+            await handle_import_hourly(call)
 
 
 # ---------------------------------------------------------------------------
@@ -630,14 +603,10 @@ class TestHandleImportDailyErrors:
             "end_date": datetime.date(2025, 12, 5),
         }
 
-        with patch("custom_components.acwd.ACWDClient") as mock_client_cls:
-            mock_client = MagicMock()
-            mock_client.login.return_value = False
-            mock_client.logout.return_value = None
-            mock_client_cls.return_value = mock_client
+        coordinator.async_session = _failed_login_session
 
-            with pytest.raises(HomeAssistantError, match="Failed to login"):
-                await handle_import_daily(call)
+        with pytest.raises(HomeAssistantError, match="Failed to login"):
+            await handle_import_daily(call)
 
     async def test_no_data_returned_raises_error(self):
         """API returning None raises HomeAssistantError."""
@@ -654,15 +623,11 @@ class TestHandleImportDailyErrors:
             "end_date": datetime.date(2025, 12, 5),
         }
 
-        with patch("custom_components.acwd.ACWDClient") as mock_client_cls:
-            mock_client = MagicMock()
-            mock_client.login.return_value = True
-            mock_client.get_usage_data.return_value = None
-            mock_client.logout.return_value = None
-            mock_client_cls.return_value = mock_client
+        mock_client = coordinator.client
+        mock_client.get_usage_data.return_value = None
 
-            with pytest.raises(HomeAssistantError, match="No data returned"):
-                await handle_import_daily(call)
+        with pytest.raises(HomeAssistantError, match="No data returned"):
+            await handle_import_daily(call)
 
     @pytest.mark.parametrize("meter_value", [None, ""])
     async def test_no_meter_number_raises_error(self, meter_value):
@@ -680,16 +645,12 @@ class TestHandleImportDailyErrors:
             "end_date": datetime.date(2025, 12, 5),
         }
 
-        with patch("custom_components.acwd.ACWDClient") as mock_client_cls:
-            mock_client = MagicMock()
-            mock_client.login.return_value = True
-            mock_client.get_usage_data.return_value = {"objUsageGenerationResultSetTwo": [{"Date": "12/01/2025"}]}
-            mock_client.meter_number = meter_value
-            mock_client.logout.return_value = None
-            mock_client_cls.return_value = mock_client
+        mock_client = coordinator.client
+        mock_client.get_usage_data.return_value = {"objUsageGenerationResultSetTwo": [{"Date": "12/01/2025"}]}
+        mock_client.meter_number = meter_value
 
-            with pytest.raises(HomeAssistantError, match="Meter number not available"):
-                await handle_import_daily(call)
+        with pytest.raises(HomeAssistantError, match="Meter number not available"):
+            await handle_import_daily(call)
 
     async def test_no_daily_records_raises_error(self):
         """Empty daily records list raises HomeAssistantError."""
@@ -706,20 +667,16 @@ class TestHandleImportDailyErrors:
             "end_date": datetime.date(2025, 12, 5),
         }
 
-        with patch("custom_components.acwd.ACWDClient") as mock_client_cls:
-            mock_client = MagicMock()
-            mock_client.login.return_value = True
-            mock_client.meter_number = "12345"
-            mock_client.get_usage_data.return_value = {"objUsageGenerationResultSetTwo": []}
-            mock_client.logout.return_value = None
-            mock_client_cls.return_value = mock_client
+        mock_client = coordinator.client
+        mock_client.meter_number = "12345"
+        mock_client.get_usage_data.return_value = {"objUsageGenerationResultSetTwo": []}
 
-            with pytest.raises(HomeAssistantError, match="No daily data available"):
-                await handle_import_daily(call)
+        with pytest.raises(HomeAssistantError, match="No daily data available"):
+            await handle_import_daily(call)
 
 
 # ---------------------------------------------------------------------------
-# handle_import_hourly: additional edge cases (quarter_hourly, network, logout)
+# handle_import_hourly: additional edge cases (quarter_hourly, network, session)
 # ---------------------------------------------------------------------------
 
 
@@ -740,7 +697,6 @@ class TestHandleImportHourlyEdgeCases:
         call_obj.data = {"date": past_date, "granularity": "quarter_hourly"}
 
         with (
-            patch("custom_components.acwd.ACWDClient") as mock_client_cls,
             patch(
                 "custom_components.acwd.async_import_quarter_hourly_statistics",
                 new_callable=AsyncMock,
@@ -751,12 +707,9 @@ class TestHandleImportHourlyEdgeCases:
             ) as mock_h_import,
             patch("custom_components.acwd.local_midnight") as mock_midnight,
         ):
-            mock_client = MagicMock()
-            mock_client.login.return_value = True
+            mock_client = coordinator.client
             mock_client.get_usage_data.return_value = {"objUsageGenerationResultSetTwo": hourly_records}
             mock_client.meter_number = "230057301"
-            mock_client.logout.return_value = None
-            mock_client_cls.return_value = mock_client
 
             await handle_import_hourly(call_obj)
 
@@ -776,14 +729,11 @@ class TestHandleImportHourlyEdgeCases:
         call.hass = hass
         call.data = {"date": past_date, "granularity": "hourly"}
 
-        with patch("custom_components.acwd.ACWDClient") as mock_client_cls:
-            mock_client = MagicMock()
-            mock_client.login.side_effect = requests.Timeout("timed out")
-            mock_client.logout.return_value = None
-            mock_client_cls.return_value = mock_client
+        mock_client = coordinator.client
+        mock_client.get_usage_data.side_effect = requests.Timeout("timed out")
 
-            with pytest.raises(HomeAssistantError, match="Network error"):
-                await handle_import_hourly(call)
+        with pytest.raises(HomeAssistantError, match="Network error"):
+            await handle_import_hourly(call)
 
     async def test_requests_connection_error_raises_home_assistant_error(self):
         """requests.ConnectionError during import raises HomeAssistantError."""
@@ -797,14 +747,11 @@ class TestHandleImportHourlyEdgeCases:
         call.hass = hass
         call.data = {"date": past_date, "granularity": "hourly"}
 
-        with patch("custom_components.acwd.ACWDClient") as mock_client_cls:
-            mock_client = MagicMock()
-            mock_client.login.side_effect = requests.ConnectionError("refused")
-            mock_client.logout.return_value = None
-            mock_client_cls.return_value = mock_client
+        mock_client = coordinator.client
+        mock_client.get_usage_data.side_effect = requests.ConnectionError("refused")
 
-            with pytest.raises(HomeAssistantError, match="Network error"):
-                await handle_import_hourly(call)
+        with pytest.raises(HomeAssistantError, match="Network error"):
+            await handle_import_hourly(call)
 
     async def test_generic_exception_wraps_in_home_assistant_error(self):
         """A generic exception during import wraps in HomeAssistantError."""
@@ -818,18 +765,14 @@ class TestHandleImportHourlyEdgeCases:
         call.hass = hass
         call.data = {"date": past_date, "granularity": "hourly"}
 
-        with patch("custom_components.acwd.ACWDClient") as mock_client_cls:
-            mock_client = MagicMock()
-            mock_client.login.return_value = True
-            mock_client.get_usage_data.side_effect = RuntimeError("unexpected")
-            mock_client.logout.return_value = None
-            mock_client_cls.return_value = mock_client
+        mock_client = coordinator.client
+        mock_client.get_usage_data.side_effect = RuntimeError("unexpected")
 
-            with pytest.raises(HomeAssistantError, match="Error importing hourly data"):
-                await handle_import_hourly(call)
+        with pytest.raises(HomeAssistantError, match="Error importing hourly data"):
+            await handle_import_hourly(call)
 
-    async def test_logout_failure_silently_caught(self):
-        """Logout failure after hourly import does not propagate."""
+    async def test_hourly_service_does_not_log_out(self):
+        """The shared session stays logged in after a hourly import."""
         hass = _make_mock_hass()
         entry = _make_mock_entry()
         coordinator = _make_mock_coordinator(entry)
@@ -840,32 +783,20 @@ class TestHandleImportHourlyEdgeCases:
         call.hass = hass
         call.data = {"date": past_date, "granularity": "hourly"}
 
-        with (
-            patch("custom_components.acwd.ACWDClient") as mock_client_cls,
-            patch(
-                "custom_components.acwd.async_import_hourly_statistics",
-                new_callable=AsyncMock,
-            ),
-        ):
-            mock_client = MagicMock()
-            mock_client.login.return_value = True
-            mock_client.get_usage_data.return_value = {
-                "objUsageGenerationResultSetTwo": [
-                    {"Hourly": "12:00 AM", "UsageValue": 1.0},
-                ]
-            }
-            mock_client.meter_number = "230057301"
-            mock_client.logout.side_effect = RuntimeError("logout failed")
-            mock_client_cls.return_value = mock_client
+        mock_client = coordinator.client
+        mock_client.meter_number = "230057301"
+        mock_client.get_usage_data.return_value = {"objUsageGenerationResultSetTwo": [{"Hourly": "12:00 AM", "UsageValue": 1.0}]}
 
-            # Should not raise despite logout failure
+        with patch("custom_components.acwd.async_import_hourly_statistics", new_callable=AsyncMock):
             await handle_import_hourly(call)
 
-            mock_client.logout.assert_called_once()
+        mock_client.logout.assert_not_called()
+        mock_client.send_code.assert_not_called()
+        mock_client.verify_code.assert_not_called()
 
 
 # ---------------------------------------------------------------------------
-# handle_import_daily: additional edge cases (network, logout)
+# handle_import_daily: additional edge cases (network, session)
 # ---------------------------------------------------------------------------
 
 
@@ -886,14 +817,11 @@ class TestHandleImportDailyEdgeCases:
             "end_date": datetime.date(2025, 12, 5),
         }
 
-        with patch("custom_components.acwd.ACWDClient") as mock_client_cls:
-            mock_client = MagicMock()
-            mock_client.login.side_effect = requests.Timeout("timed out")
-            mock_client.logout.return_value = None
-            mock_client_cls.return_value = mock_client
+        mock_client = coordinator.client
+        mock_client.get_usage_data.side_effect = requests.Timeout("timed out")
 
-            with pytest.raises(HomeAssistantError, match="Network error"):
-                await handle_import_daily(call)
+        with pytest.raises(HomeAssistantError, match="Network error"):
+            await handle_import_daily(call)
 
     async def test_requests_connection_error_raises_home_assistant_error(self):
         """requests.ConnectionError during daily import raises HomeAssistantError."""
@@ -909,14 +837,11 @@ class TestHandleImportDailyEdgeCases:
             "end_date": datetime.date(2025, 12, 5),
         }
 
-        with patch("custom_components.acwd.ACWDClient") as mock_client_cls:
-            mock_client = MagicMock()
-            mock_client.login.side_effect = requests.ConnectionError("refused")
-            mock_client.logout.return_value = None
-            mock_client_cls.return_value = mock_client
+        mock_client = coordinator.client
+        mock_client.get_usage_data.side_effect = requests.ConnectionError("refused")
 
-            with pytest.raises(HomeAssistantError, match="Network error"):
-                await handle_import_daily(call)
+        with pytest.raises(HomeAssistantError, match="Network error"):
+            await handle_import_daily(call)
 
     async def test_generic_exception_wraps_in_home_assistant_error(self):
         """A generic exception during daily import wraps in HomeAssistantError."""
@@ -932,18 +857,14 @@ class TestHandleImportDailyEdgeCases:
             "end_date": datetime.date(2025, 12, 5),
         }
 
-        with patch("custom_components.acwd.ACWDClient") as mock_client_cls:
-            mock_client = MagicMock()
-            mock_client.login.return_value = True
-            mock_client.get_usage_data.side_effect = RuntimeError("unexpected")
-            mock_client.logout.return_value = None
-            mock_client_cls.return_value = mock_client
+        mock_client = coordinator.client
+        mock_client.get_usage_data.side_effect = RuntimeError("unexpected")
 
-            with pytest.raises(HomeAssistantError, match="Error importing daily data"):
-                await handle_import_daily(call)
+        with pytest.raises(HomeAssistantError, match="Error importing daily data"):
+            await handle_import_daily(call)
 
-    async def test_logout_failure_silently_caught(self):
-        """Logout failure after daily import does not propagate."""
+    async def test_daily_service_does_not_log_out(self):
+        """The shared session stays logged in after a daily import."""
         hass = _make_mock_hass()
         entry = _make_mock_entry()
         coordinator = _make_mock_coordinator(entry)
@@ -951,33 +872,18 @@ class TestHandleImportDailyEdgeCases:
 
         call = MagicMock()
         call.hass = hass
-        call.data = {
-            "start_date": datetime.date(2025, 12, 1),
-            "end_date": datetime.date(2025, 12, 5),
-        }
+        call.data = {"start_date": datetime.date(2025, 12, 1), "end_date": datetime.date(2025, 12, 5)}
 
-        with (
-            patch("custom_components.acwd.ACWDClient") as mock_client_cls,
-            patch(
-                "custom_components.acwd.async_import_daily_statistics",
-                new_callable=AsyncMock,
-            ),
-        ):
-            mock_client = MagicMock()
-            mock_client.login.return_value = True
-            mock_client.meter_number = "230057301"
-            mock_client.get_usage_data.return_value = {
-                "objUsageGenerationResultSetTwo": [
-                    {"Date": "12/01/2025", "UsageValue": 50.0},
-                ]
-            }
-            mock_client.logout.side_effect = RuntimeError("logout failed")
-            mock_client_cls.return_value = mock_client
+        mock_client = coordinator.client
+        mock_client.meter_number = "230057301"
+        mock_client.get_usage_data.return_value = {"objUsageGenerationResultSetTwo": [{"Date": "12/01/2025", "UsageValue": 50.0}]}
 
-            # Should not raise despite logout failure
+        with patch("custom_components.acwd.async_import_daily_statistics", new_callable=AsyncMock):
             await handle_import_daily(call)
 
-            mock_client.logout.assert_called_once()
+        mock_client.logout.assert_not_called()
+        mock_client.send_code.assert_not_called()
+        mock_client.verify_code.assert_not_called()
 
 
 # ---------------------------------------------------------------------------
@@ -1791,3 +1697,111 @@ class TestCoordinatorSessionEndToEnd:
             await async_setup_entry(hass, entry)
 
         assert not isinstance(exc_info.value, ConfigEntryNotReady)
+
+
+# ---------------------------------------------------------------------------
+# Services run on the coordinator's shared portal session
+# ---------------------------------------------------------------------------
+
+HOURLY_RECORDS = [{"Hourly": "12:00 AM", "UsageValue": 1.0}]
+
+
+def _service_get(url, **_kwargs):
+    return _code_login_get(url)
+
+
+def _service_post(url, **_kwargs):
+    if "BindMultiMeter" in url:
+        return _bind_meter_response([{"MeterNumber": "230057301", "IsAMI": True, "MeterType": "W"}])
+    if "LoadWaterUsage" in url:
+        return _load_water_usage_response({"objUsageGenerationResultSetTwo": HOURLY_RECORDS})
+    return _code_login_post(url)
+
+
+def _stub_with_real_client(cookies=None):
+    """Return a stub coordinator wrapping a real client, registered in its hass.data."""
+    from tests.helpers import make_client
+
+    client = make_client()
+    client.restore_session(cookies)
+    stub = _make_stub_coordinator(client)
+    stub.entry.data = {**stub.entry.data, "session_cookies": cookies}
+    stub.hass.data[DOMAIN] = {stub.entry.entry_id: stub}
+    return stub
+
+
+def _hourly_call(stub):
+    call_obj = MagicMock()
+    call_obj.hass = stub.hass
+    call_obj.data = {"date": datetime.date.today() - datetime.timedelta(days=2), "granularity": "hourly"}
+    return call_obj
+
+
+class TestServiceSharedSession:
+    """The import services use the coordinator's session and never log out or request a code."""
+
+    async def test_hourly_service_uses_shared_session_end_to_end(self):
+        """A restored session serves the import with no login, no logout and no cookie rewrite."""
+        stub = _stub_with_real_client({"ASP.NET_SessionId": "abc"})
+
+        with (
+            patch("custom_components.acwd.ACWDClient") as client_cls,
+            patch("custom_components.acwd.async_import_hourly_statistics", new_callable=AsyncMock) as mock_import,
+            patch("requests.Session.get", side_effect=_service_get),
+            patch("requests.Session.post", side_effect=_service_post),
+        ):
+            await handle_import_hourly(_hourly_call(stub))
+
+        client_cls.assert_not_called()
+        assert mock_import.await_args.args[1:3] == ("230057301", HOURLY_RECORDS)
+        assert stub.client.logged_in is True
+        stub.hass.config_entries.async_update_entry.assert_not_called()
+
+    async def test_hourly_service_challenge_shared_session_raises_verification_code_required(self):
+        """A challenged login in a service is a plain service error, not an auth failure."""
+        stub = _stub_with_real_client()
+
+        with (
+            patch("requests.Session.get", side_effect=_code_login_get),
+            patch("requests.Session.post", side_effect=_code_login_post),
+            pytest.raises(HomeAssistantError, match="Verification code required") as exc_info,
+        ):
+            await handle_import_hourly(_hourly_call(stub))
+
+        assert not isinstance(exc_info.value, ConfigEntryAuthFailed)
+
+    async def test_daily_service_challenge_shared_session_raises_verification_code_required(self):
+        """A challenged login in the daily service raises the same verification-code error."""
+        stub = _stub_with_real_client()
+        call_obj = MagicMock()
+        call_obj.hass = stub.hass
+        call_obj.data = {"start_date": datetime.date(2025, 12, 1), "end_date": datetime.date(2025, 12, 5)}
+
+        with (
+            patch("requests.Session.get", side_effect=_code_login_get),
+            patch("requests.Session.post", side_effect=_code_login_post),
+            pytest.raises(HomeAssistantError, match="Verification code required"),
+        ):
+            await handle_import_daily(call_obj)
+
+    async def test_service_calls_serialize_on_shared_session_lock(self):
+        """Two concurrent service calls never overlap their portal work."""
+        client = MagicMock()
+        client.logged_in = True
+        client.session_valid.return_value = True
+        client.session_cookies = {}
+        client.meter_number = "230057301"
+        client.get_usage_data.return_value = {"objUsageGenerationResultSetTwo": HOURLY_RECORDS}
+        stub = _make_stub_coordinator(client)
+        stub.hass.data[DOMAIN] = {stub.entry.entry_id: stub}
+        order = []
+
+        async def fake_import(*_args):
+            order.append("start")
+            await asyncio.sleep(0)
+            order.append("end")
+
+        with patch("custom_components.acwd.async_import_hourly_statistics", side_effect=fake_import):
+            await asyncio.gather(handle_import_hourly(_hourly_call(stub)), handle_import_hourly(_hourly_call(stub)))
+
+        assert order == ["start", "end", "start", "end"]

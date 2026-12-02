@@ -1,6 +1,7 @@
 """Shared mock factories for ACWD tests."""
 
-from contextlib import contextmanager
+import asyncio
+from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
@@ -36,6 +37,14 @@ def make_mock_coordinator(entry):
     coordinator.entry = entry
     coordinator.client.user_info = {"AccountNumber": "12345"}
     coordinator.client.meter_number = "230057301"
+    coordinator.client_lock = asyncio.Lock()
+
+    @asynccontextmanager
+    async def async_session():
+        async with coordinator.client_lock:
+            yield coordinator.client
+
+    coordinator.async_session = async_session
     return coordinator
 
 
