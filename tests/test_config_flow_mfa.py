@@ -1,13 +1,16 @@
 """Setup flow tests through the real flow manager, covering the verification code steps."""
 
+import logging
 from unittest.mock import MagicMock, PropertyMock, patch
 
 import pytest
+import requests
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.data_entry_flow import FlowResultType
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.acwd.acwd_api import ACWDClient, MfaRequired
-from custom_components.acwd.const import DOMAIN, MFA_CHANNEL_EMAIL
+from custom_components.acwd.acwd_api import ACWDClient, MfaRequired, SessionExpired
+from custom_components.acwd.const import DOMAIN, MFA_CHANNEL_EMAIL, MFA_CHANNEL_SMS
 from tests.test_acwd_api_mfa import EMAIL, PHONE, _code_login_get, _code_login_post
 
 USER_INPUT = {"username": "testuser", "password": "testpass"}  # NOSONAR
@@ -85,3 +88,152 @@ async def test_setup_challenged_end_to_end(hass, mock_setup_entry):
     assert send.kwargs["json"]["authenticationType"] == MFA_CHANNEL_EMAIL
     await hass.async_block_till_done()
     mock_setup_entry.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("option", "channel", "masked"),
+    [("sms", MFA_CHANNEL_SMS, PHONE), ("email", MFA_CHANNEL_EMAIL, EMAIL)],
+)
+async def test_setup_channel_choice_sends_on_that_channel(hass, option, channel, masked):
+    """The chosen channel number reaches the portal and its masked value is shown."""
+    client = _fake_client()
+    with patch(CLIENT_PATH, return_value=client):
+        result = await _to_code_step(hass, option)
+        assert result["description_placeholders"] == {"destination": masked}
+        result = await _submit(hass, result, {"code": "123456"})
+
+    client.send_code.assert_called_once_with(channel)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"]["session_cookies"] == COOKIES
+    client.logout.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("phone", "email", "channel", "masked"),
+    [(PHONE, None, MFA_CHANNEL_SMS, PHONE), (None, EMAIL, MFA_CHANNEL_EMAIL, EMAIL)],
+)
+async def test_setup_single_channel_skips_channel_step(hass, phone, email, channel, masked):
+    """With one offered channel the code is sent straight away."""
+    client = _fake_client(login=MagicMock(side_effect=MfaRequired(phone, email)))
+    with patch(CLIENT_PATH, return_value=client):
+        result = await _submit(hass, await _start(hass), USER_INPUT)
+
+    assert result["step_id"] == "code"
+    assert result["description_placeholders"] == {"destination": masked}
+    client.send_code.assert_called_once_with(channel)
+
+
+async def test_setup_no_channel_aborts(hass):
+    """A challenge with no phone and no email aborts."""
+    client = _fake_client(login=MagicMock(side_effect=MfaRequired(None, None)))
+    with patch(CLIENT_PATH, return_value=client):
+        result = await _submit(hass, await _start(hass), USER_INPUT)
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "no_code_channel"
+    client.send_code.assert_not_called()
+
+
+async def test_setup_wrong_code_retries_on_same_client(hass):
+    """A wrong code re-shows the code step and the retry reuses the same client."""
+    client = _fake_client(verify_code=MagicMock(side_effect=[False, True]))
+    with patch(CLIENT_PATH, return_value=client) as client_cls:
+        result = await _to_code_step(hass)
+        result = await _submit(hass, result, {"code": "654321"})
+        assert result["step_id"] == "code"
+        assert result["errors"] == {"base": "invalid_code"}
+        result = await _submit(hass, result, {"code": "123456"})
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    client_cls.assert_called_once()
+    client.login.assert_called_once()
+    assert client.verify_code.call_count == 2
+
+
+async def test_setup_empty_code_is_rejected_without_portal_call(hass):
+    """A blank code never reaches the portal."""
+    client = _fake_client()
+    with patch(CLIENT_PATH, return_value=client):
+        result = await _to_code_step(hass)
+        result = await _submit(hass, result, {"code": "   "})
+
+    assert result["step_id"] == "code"
+    assert result["errors"] == {"base": "invalid_code"}
+    client.verify_code.assert_not_called()
+
+
+@pytest.mark.parametrize("raiser", ["send_code", "verify_code"])
+async def test_setup_expired_restarts_with_new_client(hass, raiser):
+    """An expired challenge returns to the user step and the next submit uses a new client."""
+    first = _fake_client(login=MagicMock(side_effect=MfaRequired(PHONE, None)))
+    getattr(first, raiser).side_effect = SessionExpired()
+    second = _fake_client()
+    with patch(CLIENT_PATH, side_effect=[first, second]) as client_cls:
+        result = await _submit(hass, await _start(hass), USER_INPUT)
+        if raiser == "verify_code":
+            result = await _submit(hass, result, {"code": "123456"})
+        assert result["step_id"] == "user"
+        assert result["errors"] == {"base": "code_expired"}
+        await _submit(hass, result, USER_INPUT)
+
+    assert client_cls.call_count == 2
+    second.login.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("send_kwargs", "error"),
+    [
+        ({"return_value": False}, "code_not_sent"),
+        ({"side_effect": requests.ConnectionError("refused")}, "cannot_connect"),
+        ({"side_effect": RuntimeError("boom")}, "unknown"),
+    ],
+)
+async def test_setup_send_failure_restarts(hass, send_kwargs, error):
+    """A failed send returns to the user step with its error."""
+    client = _fake_client(login=MagicMock(side_effect=MfaRequired(PHONE, None)), send_code=MagicMock(**send_kwargs))
+    with patch(CLIENT_PATH, return_value=client):
+        result = await _submit(hass, await _start(hass), USER_INPUT)
+
+    assert result["step_id"] == "user"
+    assert result["errors"] == {"base": error}
+
+
+@pytest.mark.parametrize(
+    ("exc", "error"),
+    [(requests.Timeout("timed out"), "cannot_connect"), (RuntimeError("boom"), "unknown")],
+)
+async def test_setup_verify_error_stays_on_code_step(hass, exc, error):
+    """A transport or unexpected error on verify keeps the code step."""
+    client = _fake_client(verify_code=MagicMock(side_effect=exc))
+    with patch(CLIENT_PATH, return_value=client):
+        result = await _to_code_step(hass)
+        result = await _submit(hass, result, {"code": "123456"})
+
+    assert result["step_id"] == "code"
+    assert result["errors"] == {"base": error}
+
+
+async def test_setup_already_configured_aborts_after_verify(hass):
+    """A verified account that already has an entry aborts."""
+    MockConfigEntry(domain=DOMAIN, unique_id="12345").add_to_hass(hass)
+    with patch(CLIENT_PATH, return_value=_fake_client()):
+        result = await _to_code_step(hass)
+        result = await _submit(hass, result, {"code": "123456"})
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+
+
+async def test_setup_masked_contact_and_code_never_logged(hass, caplog):
+    """Neither the masked contacts nor the codes appear in any log record."""
+    caplog.set_level(logging.DEBUG)
+    client = _fake_client(verify_code=MagicMock(side_effect=[False, True]))
+    with patch(CLIENT_PATH, return_value=client):
+        result = await _to_code_step(hass)
+        result = await _submit(hass, result, {"code": "654321"})
+        result = await _submit(hass, result, {"code": "123456"})
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    for needle in (PHONE, EMAIL, "654321", "123456"):
+        assert needle not in caplog.text
+        assert all(needle not in r.getMessage() for r in caplog.records)
