@@ -41,7 +41,8 @@
       "unknown": "Unexpected error occurred",
       "invalid_code": "That code was not accepted. Check it and try again",
       "code_expired": "The verification step expired or was locked after too many tries. Submit again to get a new code, entering your password again if the form asks for it",
-      "code_not_sent": "ACWD could not send the code. Submit again to retry, entering your password again if the form asks for it"
+      "code_not_sent": "ACWD could not send the code. Submit again to retry, entering your password again if the form asks for it",
+      "password_rejected": "ACWD did not accept the password. Enter your current ACWD password, or submit it again later if it has not changed"
     },
     "abort": {
       "already_configured": "Account is already configured",

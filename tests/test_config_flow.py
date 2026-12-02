@@ -153,6 +153,7 @@ def test_translation_files_match():
         "invalid_code",
         "code_expired",
         "code_not_sent",
+        "password_rejected",
     }
     assert set(config["abort"]) == {"already_configured", "no_code_channel", "reauth_successful", "unique_id_mismatch"}
     assert set(strings["selector"]["channel"]["options"]) == set(MFA_CHANNEL_OPTIONS)

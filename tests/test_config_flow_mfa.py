@@ -341,11 +341,11 @@ async def test_reauth_rejected_password_asks_for_new_password(hass):
     with patch(CLIENT_PATH, side_effect=clients) as client_cls:
         result = await _submit(hass, await _start_reauth(hass, entry), {})
         assert result["step_id"] == "reauth_password"
-        assert result["errors"] == {"base": "invalid_auth"}
+        assert result["errors"] == {"base": "password_rejected"}
 
         result = await _submit(hass, result, {"password": "wrong"})
         assert result["step_id"] == "reauth_password"
-        assert result["errors"] == {"base": "invalid_auth"}
+        assert result["errors"] == {"base": "password_rejected"}
 
         result = await _submit(hass, result, {"password": "newpass"})
         assert result["step_id"] == "code"

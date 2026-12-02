@@ -134,7 +134,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             return self.async_show_form(
                 step_id="reauth_password",
                 data_schema=STEP_REAUTH_PASSWORD_DATA_SCHEMA,
-                errors={"base": "invalid_auth"},
+                errors={"base": "password_rejected"},
             )
         self._credentials[CONF_PASSWORD] = user_input[CONF_PASSWORD]
         return await self._async_login()
