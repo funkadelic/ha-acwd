@@ -82,9 +82,11 @@ def _migrate_unknown_account_ids(hass: HomeAssistant, config_entry: ConfigEntry,
     dev_reg.async_update_device(unknown_device.id, new_identifiers={(DOMAIN, account_number)})
 
 
-def _rounded(value, divisor=1):
+def _rounded(value, divisor=None):
     """Round a portal value to 2 places; a JSON null stays None (unknown) instead of raising."""
-    return None if value is None else round(value / divisor, 2)
+    if value is None:
+        return None
+    return round(value / divisor if divisor else value, 2)
 
 
 class ACWDSensorBase(CoordinatorEntity, SensorEntity):
