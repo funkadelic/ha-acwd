@@ -1775,13 +1775,14 @@ class TestServiceSharedSession:
     async def test_hourly_service_challenge_shared_session_raises_verification_code_required(self):
         """A challenged login in a service is a plain service error, not an auth failure."""
         stub = _stub_with_real_client()
+        call_obj = _hourly_call(stub)
 
         with (
             patch("requests.Session.get", side_effect=_code_login_get),
             patch("requests.Session.post", side_effect=_code_login_post),
             pytest.raises(HomeAssistantError, match="Verification code required") as exc_info,
         ):
-            await handle_import_hourly(_hourly_call(stub))
+            await handle_import_hourly(call_obj)
 
         assert not isinstance(exc_info.value, ConfigEntryAuthFailed)
 

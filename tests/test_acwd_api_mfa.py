@@ -36,22 +36,25 @@ def _resp(inner):
 class TestChallengeDetection:
     def test_challenge_with_both_masked_values_raises(self):
         client = _make_client()
+        resp = _resp({"Table": [{"MaskedPhone": PHONE, "MaskedEmail": EMAIL}]})
         with pytest.raises(MfaRequired) as exc:
-            client._parse_validate_response(_resp({"Table": [{"MaskedPhone": PHONE, "MaskedEmail": EMAIL}]}))
+            client._parse_validate_response(resp)
         assert exc.value.masked_phone == PHONE
         assert exc.value.masked_email == EMAIL
 
     def test_challenge_phone_only(self):
         client = _make_client()
+        resp = _resp({"Table": [{"MaskedPhone": PHONE}]})
         with pytest.raises(MfaRequired) as exc:
-            client._parse_validate_response(_resp({"Table": [{"MaskedPhone": PHONE}]}))
+            client._parse_validate_response(resp)
         assert exc.value.masked_phone == PHONE
         assert exc.value.masked_email is None
 
     def test_challenge_email_only(self):
         client = _make_client()
+        resp = _resp({"Table": [{"MaskedEmail": EMAIL}]})
         with pytest.raises(MfaRequired) as exc:
-            client._parse_validate_response(_resp({"Table": [{"MaskedEmail": EMAIL}]}))
+            client._parse_validate_response(resp)
         assert exc.value.masked_phone is None
         assert exc.value.masked_email == EMAIL
 
