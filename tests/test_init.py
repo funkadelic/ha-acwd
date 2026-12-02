@@ -166,6 +166,21 @@ class TestServiceUnregistration:
         assert entry.entry_id not in hass.data.get(DOMAIN, {})
         coordinator.client.logout.assert_called_once()
 
+    async def test_unload_logout_waits_for_in_flight_session(self):
+        """Unload logs out only after an in-flight poll or service call releases the client lock."""
+        hass = _make_mock_hass()
+        entry = _make_mock_entry("entry_a")
+        coordinator = _make_mock_coordinator(entry)
+        hass.data[DOMAIN] = {entry.entry_id: coordinator}
+
+        async with coordinator.async_session():
+            unload = asyncio.create_task(async_unload_entry(hass, entry))
+            for _ in range(5):
+                await asyncio.sleep(0)
+            coordinator.client.logout.assert_not_called()
+        assert await unload is True
+        coordinator.client.logout.assert_called_once()
+
     async def test_unload_logout_failure_is_silenced(self):
         """A failing logout on unload is swallowed and the coordinator is still dropped."""
         hass = _make_mock_hass()
