@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any
 
 import requests
@@ -82,10 +82,16 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             return None, "unknown"
 
     def _async_show_start(self, error: str | None = None) -> config_entries.ConfigFlowResult:
-        """Drop the challenged client and show the user form."""
+        """Drop the challenged client and show the first form of this flow."""
         self._client = None
         self._challenge = None
         self._channel = None
+        if self.source == config_entries.SOURCE_REAUTH:
+            return self.async_show_form(
+                step_id="reauth_confirm",
+                data_schema=vol.Schema({}),
+                errors={"base": error} if error else {},
+            )
         return self.async_show_form(
             step_id="user",
             data_schema=STEP_USER_DATA_SCHEMA,
@@ -102,6 +108,20 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             CONF_USERNAME: user_input[CONF_USERNAME],
             CONF_PASSWORD: user_input[CONF_PASSWORD],
         }
+        return await self._async_login()
+
+    async def async_step_reauth(self, entry_data: Mapping[str, Any]) -> config_entries.ConfigFlowResult:
+        """Start reauth with the credentials the entry already holds."""
+        self._credentials = {
+            CONF_USERNAME: entry_data[CONF_USERNAME],
+            CONF_PASSWORD: entry_data[CONF_PASSWORD],
+        }
+        return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_confirm(self, user_input: dict[str, Any] | None = None) -> config_entries.ConfigFlowResult:
+        """Ask before sending a new verification code."""
+        if user_input is None:
+            return self._async_show_start()
         return await self._async_login()
 
     async def _async_login(self) -> config_entries.ConfigFlowResult:
@@ -180,12 +200,18 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         )
 
     async def _async_finish(self) -> config_entries.ConfigFlowResult:
-        """Create the entry from the logged-in client, keeping its session."""
+        """Create or update the entry from the logged-in client, keeping its session."""
         account = self._client.user_info.get("AccountNumber")
         cookies = self._client.session_cookies
         if not account:
             return self._async_show_start("cannot_connect")
         await self.async_set_unique_id(str(account))
+        if self.source == config_entries.SOURCE_REAUTH:
+            self._abort_if_unique_id_mismatch()
+            return self.async_update_reload_and_abort(
+                self._get_reauth_entry(),
+                data_updates={CONF_PASSWORD: self._credentials[CONF_PASSWORD], CONF_SESSION_COOKIES: cookies},
+            )
         self._abort_if_unique_id_configured()
         name = self._client.user_info.get("Name") or "Water Usage"
         return self.async_create_entry(

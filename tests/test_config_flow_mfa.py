@@ -55,6 +55,15 @@ async def _submit(hass, result, data):
     return await hass.config_entries.flow.async_configure(result["flow_id"], data)
 
 
+async def _start_reauth(hass, entry):
+    """Start reauth for the entry and return its single pending flow."""
+    entry.async_start_reauth(hass)
+    await hass.async_block_till_done()
+    flows = hass.config_entries.flow.async_progress()
+    assert len(flows) == 1
+    return flows[0]
+
+
 async def _to_code_step(hass, channel="email"):
     result = await _submit(hass, await _start(hass), USER_INPUT)
     result = await _submit(hass, result, {"channel": channel})
@@ -254,3 +263,41 @@ async def test_setup_form_placeholders_match_strings(hass):
     for result in (channel, code):
         used = set(re.findall(r"{(\w+)}", steps[result["step_id"]]["description"]))
         assert set(result["description_placeholders"]) == used
+
+
+async def test_reauth_challenged_end_to_end(hass, mock_setup_entry):
+    """Reauth walks confirm, channel and code, then saves new cookies on the same entry."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="12345",
+        title="ACWD - Test User",
+        data={**USER_INPUT, "session_cookies": {"ASP.NET_SessionId": "old"}},
+    )
+    entry.add_to_hass(hass)
+    new_cookies = {"ASP.NET_SessionId": "new"}
+    with (
+        patch("requests.Session.get", side_effect=_code_login_get),
+        patch("requests.Session.post", side_effect=_code_login_post) as post,
+        patch.object(ACWDClient, "session_cookies", new_callable=PropertyMock, return_value=new_cookies),
+    ):
+        flow = await _start_reauth(hass, entry)
+        assert flow["context"]["source"] == "reauth"
+        assert flow["step_id"] == "reauth_confirm"
+
+        result = await _submit(hass, flow, {})
+        assert result["step_id"] == "channel"
+
+        result = await _submit(hass, result, {"channel": "sms"})
+        assert result["step_id"] == "code"
+        assert result["description_placeholders"]["destination"] == PHONE
+
+        result = await _submit(hass, result, {"code": "123456"})
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert entry.data == {**USER_INPUT, "session_cookies": new_cookies}
+    assert entry.unique_id == "12345"
+    send = next(c for c in post.call_args_list if c.args[0].endswith("CreateTwoFactorAuthenticationToken"))
+    assert send.kwargs["json"]["authenticationType"] == MFA_CHANNEL_SMS
+    await hass.async_block_till_done()
+    mock_setup_entry.assert_called_once()
