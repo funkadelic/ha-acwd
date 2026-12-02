@@ -4,18 +4,26 @@ from __future__ import annotations
 
 import logging
 import math
+from collections.abc import Callable
 from typing import Any
 
 import requests
 import voluptuous as vol
 from homeassistant import config_entries
-from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.const import CONF_CODE, CONF_PASSWORD, CONF_USERNAME
+from homeassistant.core import callback
 from homeassistant.data_entry_flow import FlowResult
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.selector import SelectSelector, SelectSelectorConfig, SelectSelectorMode
 
-from .acwd_api import ACWDClient, MfaRequired
-from .const import CONF_RATE_PER_UNIT, DEFAULT_RATE_PER_UNIT, DOMAIN
+from .acwd_api import ACWDClient, MfaRequired, SessionExpired
+from .const import (
+    CONF_CHANNEL,
+    CONF_RATE_PER_UNIT,
+    CONF_SESSION_COOKIES,
+    DEFAULT_RATE_PER_UNIT,
+    DOMAIN,
+    MFA_CHANNEL_OPTIONS,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -26,36 +34,19 @@ STEP_USER_DATA_SCHEMA = vol.Schema(
     }
 )
 
-
-async def validate_input(hass: HomeAssistant, data: dict[str, Any]) -> dict[str, Any]:
-    """Validate the user input allows us to connect.
-
-    Data has the keys from STEP_USER_DATA_SCHEMA with values provided by the user.
-    """
-    client = ACWDClient(data[CONF_USERNAME], data[CONF_PASSWORD])
-
-    # Test login
-    logged_in = await hass.async_add_executor_job(client.login)
-
-    if not logged_in:
-        raise InvalidAuth
-
-    # Get account info
-    account_info = client.user_info
-
-    # Logout
-    await hass.async_add_executor_job(client.logout)
-
-    # Return info that you want to store in the config entry.
-    account_number = account_info.get("AccountNumber")
-    if not account_number:
-        raise CannotConnect("Unable to retrieve account number")
-
-    return {
-        "title": f"ACWD - {account_info.get('Name', 'Water Usage')}",
-        "account_number": account_number,
-        "account_name": account_info.get("Name"),
+STEP_CHANNEL_DATA_SCHEMA = vol.Schema(
+    {
+        vol.Required(CONF_CHANNEL): SelectSelector(
+            SelectSelectorConfig(
+                options=list(MFA_CHANNEL_OPTIONS),
+                translation_key=CONF_CHANNEL,
+                mode=SelectSelectorMode.LIST,
+            )
+        )
     }
+)
+
+STEP_CODE_DATA_SCHEMA = vol.Schema({vol.Required(CONF_CODE): str})
 
 
 class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
@@ -63,50 +54,143 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     VERSION = 1
 
+    def __init__(self) -> None:
+        """Hold the challenged client and the user's choices across steps."""
+        self._client: ACWDClient | None = None
+        self._challenge: MfaRequired | None = None
+        self._credentials: dict[str, str] = {}
+        self._channel: str | None = None
+
     @staticmethod
     @callback
     def async_get_options_flow(config_entry: config_entries.ConfigEntry) -> OptionsFlow:
         """Return the options flow."""
         return OptionsFlow()
 
-    async def async_step_user(self, user_input: dict[str, Any] | None = None) -> FlowResult:
-        """Handle the initial step."""
-        errors: dict[str, str] = {}
+    async def _async_call(self, func: Callable[..., Any], *args: Any) -> tuple[Any, str | None]:
+        """Run a blocking client call; return (value, error_key)."""
+        try:
+            return await self.hass.async_add_executor_job(func, *args), None
+        except MfaRequired, SessionExpired:
+            raise
+        except (requests.Timeout, requests.ConnectionError, requests.HTTPError) as err:
+            _LOGGER.warning("Connection error reaching the ACWD portal: %s", err)
+            return None, "cannot_connect"
+        except Exception:  # pylint: disable=broad-except
+            # HA convention: broad except is the standard safety net for config flows
+            _LOGGER.exception("Unexpected exception")
+            return None, "unknown"
 
-        _LOGGER.info("ACWD Config Flow: Displaying user setup form")
-
-        if user_input is not None:
-            try:
-                info = await validate_input(self.hass, user_input)
-            except CannotConnect:
-                errors["base"] = "cannot_connect"
-            except InvalidAuth:
-                errors["base"] = "invalid_auth"
-            except MfaRequired:
-                errors["base"] = "mfa_required"
-            except (
-                requests.Timeout,
-                requests.ConnectionError,
-                requests.HTTPError,
-            ) as err:
-                _LOGGER.warning("Connection error during setup: %s", err)
-                errors["base"] = "cannot_connect"
-            except Exception:  # pylint: disable=broad-except
-                # HA convention: broad except is the standard safety net for config flows
-                _LOGGER.exception("Unexpected exception")
-                errors["base"] = "unknown"
-            else:
-                # Set unique ID based on account number
-                await self.async_set_unique_id(str(info["account_number"]))
-                self._abort_if_unique_id_configured()
-
-                return self.async_create_entry(title=info["title"], data=user_input)
-
+    def _async_show_start(self, error: str | None = None) -> config_entries.ConfigFlowResult:
+        """Drop the challenged client and show the user form."""
+        self._client = None
+        self._challenge = None
+        self._channel = None
         return self.async_show_form(
             step_id="user",
             data_schema=STEP_USER_DATA_SCHEMA,
-            errors=errors,
+            errors={"base": error} if error else {},
             description_placeholders={},
+        )
+
+    async def async_step_user(self, user_input: dict[str, Any] | None = None) -> config_entries.ConfigFlowResult:
+        """Handle the initial step."""
+        if user_input is None:
+            _LOGGER.info("ACWD Config Flow: Displaying user setup form")
+            return self._async_show_start()
+        self._credentials = {
+            CONF_USERNAME: user_input[CONF_USERNAME],
+            CONF_PASSWORD: user_input[CONF_PASSWORD],
+        }
+        return await self._async_login()
+
+    async def _async_login(self) -> config_entries.ConfigFlowResult:
+        """Log in on a new client and route to the challenge or the entry."""
+        self._client = ACWDClient(self._credentials[CONF_USERNAME], self._credentials[CONF_PASSWORD])
+        try:
+            logged_in, error = await self._async_call(self._client.login)
+        except MfaRequired as challenge:
+            self._challenge = challenge
+            return await self._async_route_challenge()
+        if error:
+            return self._async_show_start(error)
+        if not logged_in:
+            return self._async_show_start("invalid_auth")
+        return await self._async_finish()
+
+    async def _async_route_challenge(self) -> config_entries.ConfigFlowResult:
+        """Ask for a channel, or skip the question when the portal offers one or none."""
+        challenge = self._challenge
+        offered = [key for key, masked in (("sms", challenge.masked_phone), ("email", challenge.masked_email)) if masked]
+        if not offered:
+            return self.async_abort(reason="no_code_channel")
+        if len(offered) == 1:
+            self._channel = offered[0]
+            return await self._async_send_code()
+        return await self.async_step_channel()
+
+    async def async_step_channel(self, user_input: dict[str, Any] | None = None) -> config_entries.ConfigFlowResult:
+        """Choose where the verification code is sent."""
+        if user_input is None:
+            return self.async_show_form(
+                step_id="channel",
+                data_schema=STEP_CHANNEL_DATA_SCHEMA,
+                description_placeholders={
+                    "masked_phone": self._challenge.masked_phone,
+                    "masked_email": self._challenge.masked_email,
+                },
+            )
+        self._channel = user_input[CONF_CHANNEL]
+        return await self._async_send_code()
+
+    async def _async_send_code(self) -> config_entries.ConfigFlowResult:
+        """Ask the portal to send the code on the chosen channel."""
+        try:
+            sent, error = await self._async_call(self._client.send_code, MFA_CHANNEL_OPTIONS[self._channel])
+        except SessionExpired:
+            return self._async_show_start("code_expired")
+        if sent:
+            return await self.async_step_code()
+        return self._async_show_start(error or "code_not_sent")
+
+    async def _async_verify(self, code: str) -> tuple[bool, str | None]:
+        """Check the code on the challenged client; (verified, error_key)."""
+        if not code:
+            return False, "invalid_code"
+        verified, error = await self._async_call(self._client.verify_code, code)
+        return bool(verified), None if verified else error or "invalid_code"
+
+    async def async_step_code(self, user_input: dict[str, Any] | None = None) -> config_entries.ConfigFlowResult:
+        """Enter the verification code."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            try:
+                verified, error = await self._async_verify(user_input[CONF_CODE].strip())
+            except SessionExpired:
+                return self._async_show_start("code_expired")
+            if verified:
+                return await self._async_finish()
+            errors["base"] = error
+        masked = self._challenge.masked_phone if self._channel == "sms" else self._challenge.masked_email
+        return self.async_show_form(
+            step_id="code",
+            data_schema=STEP_CODE_DATA_SCHEMA,
+            errors=errors,
+            description_placeholders={"destination": masked},
+        )
+
+    async def _async_finish(self) -> config_entries.ConfigFlowResult:
+        """Create the entry from the logged-in client, keeping its session."""
+        account = self._client.user_info.get("AccountNumber")
+        cookies = self._client.session_cookies
+        if not account:
+            return self._async_show_start("cannot_connect")
+        await self.async_set_unique_id(str(account))
+        self._abort_if_unique_id_configured()
+        name = self._client.user_info.get("Name") or "Water Usage"
+        return self.async_create_entry(
+            title=f"ACWD - {name}",
+            data={**self._credentials, CONF_SESSION_COOKIES: cookies},
         )
 
 
@@ -128,11 +212,3 @@ class OptionsFlow(config_entries.OptionsFlow):
             data_schema=vol.Schema({vol.Required(CONF_RATE_PER_UNIT, default=current): vol.Coerce(float)}),
             errors=errors,
         )
-
-
-class CannotConnect(HomeAssistantError):
-    """Error to indicate we cannot connect."""
-
-
-class InvalidAuth(HomeAssistantError):
-    """Error to indicate there is invalid auth."""
