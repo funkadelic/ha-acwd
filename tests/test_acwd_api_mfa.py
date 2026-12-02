@@ -11,6 +11,7 @@ import requests
 from requests.cookies import extract_cookies_to_jar
 
 from custom_components.acwd.acwd_api import MfaRequired
+from custom_components.acwd.const import MFA_CHANNEL_EMAIL
 from tests.helpers import make_client as _make_client
 from tests.helpers import make_logged_in_client as _make_logged_in_client
 from tests.test_acwd_api import (
@@ -201,3 +202,77 @@ class TestSessionProbeAndCookies:
             assert client.session_cookies
             assert client.session_valid() is False
         assert "sekrit-value" not in caplog.text
+
+
+CHALLENGE = {"Table": [{"MaskedPhone": PHONE, "MaskedEmail": EMAIL}]}
+SEND_OK = {"dtResponse": [{"Status": "1", "Message": "Authentication code has been sent."}]}
+VERIFY_OK = [{"STATUS": "1", "AccountNumber": "12345", "DashboardOption": "1"}, {"CoulmnCount": "1"}]
+
+
+def _json_resp(inner, status=200):
+    resp = MagicMock()
+    resp.status_code = status
+    resp.json.return_value = {"d": json.dumps(inner)}
+    return resp
+
+
+def _auth_page(token):
+    resp = MagicMock()
+    resp.status_code = 200
+    resp.text = f'<html><input type="hidden" id="hdnCSRFToken" name="hdnCSRFToken" value="{token}"/></html>'
+    return resp
+
+
+def _code_login_get(url, events=None, **_kwargs):
+    if events is not None:
+        events.append(("GET", url.rsplit("/", 1)[-1]))
+    if url.endswith("Authentication.aspx"):
+        return _auth_page("csrf_auth")
+    if url.endswith("portal/"):
+        return _login_page_response("csrf_login")
+    return _usage_page_response()
+
+
+def _code_login_post(url, events=None, **_kwargs):
+    if events is not None:
+        events.append(("POST", url.rsplit("/", 1)[-1]))
+    if url.endswith("updateState"):
+        return _update_state_response()
+    if url.endswith("validateLogin"):
+        return _validate_login_response(CHALLENGE)
+    if url.endswith("CreateTwoFactorAuthenticationToken"):
+        return _json_resp(SEND_OK)
+    if url.endswith("VerifyTwoFactorAuthenticationTokenAsync"):
+        return _json_resp(VERIFY_OK)
+    if "BindMultiMeter" in url:
+        return _bind_meter_response([{"MeterNumber": "230057301", "IsAMI": True, "MeterType": "W"}])
+    return _load_water_usage_response(BILLING)
+
+
+class TestCodeLogin:
+    def test_code_login_end_to_end(self):
+        client = _make_client()
+        events = []
+        with (
+            patch.object(client.session, "get", side_effect=lambda url, **kw: _code_login_get(url, events, **kw)),
+            patch.object(client.session, "post", side_effect=lambda url, **kw: _code_login_post(url, events, **kw)) as post,
+        ):
+            with pytest.raises(MfaRequired):
+                client.login()
+            assert client.send_code(MFA_CHANNEL_EMAIL) is True
+            assert client.verify_code(" 123456 ") is True
+            assert client.logged_in is True
+            assert client.user_info["AccountNumber"] == "12345"
+            assert client.get_usage_data("B") == BILLING
+
+        sent = {c.args[0].rsplit("/", 1)[-1]: c.kwargs for c in post.call_args_list}
+        send = sent["CreateTwoFactorAuthenticationToken"]
+        verify = sent["VerifyTwoFactorAuthenticationTokenAsync"]
+        assert send["json"] == {"authenticationType": 2, "isEdgeBrowser": False}
+        assert verify["json"] == {"token": "123456", "authenticationType": 2, "isEdgeBrowser": False}
+        for kwargs in (send, verify):
+            assert kwargs["headers"]["CSRFToken"] == "csrf_auth"
+            assert kwargs["headers"]["Referer"].endswith("Authentication.aspx")
+        for method in ("CreateTwoFactorAuthenticationToken", "VerifyTwoFactorAuthenticationTokenAsync"):
+            at = events.index(("POST", method))
+            assert events[at - 1] == ("GET", "Authentication.aspx")

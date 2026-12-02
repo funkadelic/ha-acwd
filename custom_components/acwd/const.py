@@ -40,6 +40,13 @@ KEY_MESSAGE = "Message"
 KEY_TABLE = "Table"
 KEY_MASKED_PHONE = "MaskedPhone"
 KEY_MASKED_EMAIL = "MaskedEmail"
+KEY_DT_RESPONSE = "dtResponse"
+KEY_DT_STATUS = "Status"
+
+# -- MFA -------------------------------------------------------------------
+# The portal's authenticationType values for the verification channel.
+MFA_CHANNEL_SMS = 1
+MFA_CHANNEL_EMAIL = 2
 
 # -- Logging Messages ------------------------------------------------------
 LOG_NETWORK_ERROR = "Network error reaching %s: %s"

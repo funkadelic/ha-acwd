@@ -969,12 +969,13 @@ class TestRefreshCsrfToken:
 
         assert client.csrf_token == "old_token"
 
-    def test_keeps_csrf_on_network_error(self):
-        """_refresh_csrf_token() leaves csrf_token unchanged on network error."""
+    @pytest.mark.parametrize("error", [requests.ConnectionError("fail"), requests.Timeout("slow")])
+    def test_csrf_refresh_network_error_propagates(self, error):
+        """_refresh_csrf_token() re-raises network errors and keeps the old token."""
         client = _make_logged_in_client()
         client.csrf_token = "old_token"
 
-        with patch.object(client.session, "get", side_effect=requests.ConnectionError("fail")):
+        with patch.object(client.session, "get", side_effect=error), pytest.raises(type(error)):
             client._refresh_csrf_token()
 
         assert client.csrf_token == "old_token"

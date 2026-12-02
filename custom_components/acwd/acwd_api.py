@@ -16,6 +16,10 @@ Exception handling patterns:
 - restore_session(), session_cookies, session_valid(): resume a session from whitelisted
   cookies. session_valid() lets network errors propagate (never reads as expired) and
   no cookie value is ever logged.
+- send_code(), verify_code(): finish a challenged login on the same client that raised
+  MfaRequired. verify_code() returns False for a rejected code so the same instance can
+  retry; SessionExpired means the challenge is gone and the caller restarts from login().
+  Network errors propagate and nothing sensitive is logged.
 """
 
 import logging
@@ -28,12 +32,16 @@ from .const import (
     DATE_FORMAT_LONG,
     HTTP_TIMEOUT,
     KEY_D,
+    KEY_DT_RESPONSE,
+    KEY_DT_STATUS,
     KEY_MASKED_EMAIL,
     KEY_MASKED_PHONE,
     KEY_MESSAGE,
     KEY_STATUS,
     KEY_TABLE,
     LOG_NETWORK_ERROR,
+    MFA_CHANNEL_EMAIL,
+    MFA_CHANNEL_SMS,
     SESSION_COOKIE_NAMES,
 )
 from .helpers import parse_api_response, parse_date_mdy
@@ -54,6 +62,8 @@ VALUE_XML_HTTP_REQUEST = "XMLHttpRequest"
 PARSER_HTML = "html.parser"
 FIELD_CSRF_TOKEN = "hdnCSRFToken"  # form field name, not a secret
 PAGE_USAGE = "usages.aspx?type=WU"
+PAGE_AUTHENTICATION = "Authentication.aspx"
+VALUE_SESSION_EXPIRED = "SessionExpired"
 
 
 class MfaRequired(Exception):
@@ -63,6 +73,13 @@ class MfaRequired(Exception):
         super().__init__("verification code required")
         self.masked_phone = masked_phone
         self.masked_email = masked_email
+
+
+class SessionExpired(Exception):
+    """The pending challenge or session is gone; restart from login()."""
+
+    def __init__(self):
+        super().__init__("portal session expired")
 
 
 class ACWDClient:
@@ -77,6 +94,7 @@ class ACWDClient:
         self.user_info = {}
         self.csrf_token = None
         self._water_meter_number = None
+        self._mfa_channel = None
 
     def _get_hidden_fields(self, soup):
         """Extract all hidden form fields from the login page.
@@ -143,7 +161,7 @@ class ACWDClient:
     def _parse_validate_response(self, validate_response):
         """Parse the validateLogin HTTP response and apply login logic.
 
-        Calls validate_response.json() — non-ValueError exceptions (e.g.
+        Calls validate_response.json(); non-ValueError exceptions (e.g.
         RuntimeError) propagate to the caller. On success, stores user_info
         and calls _navigate_to_dashboard; returns True. Returns False for any
         auth or parse failure.
@@ -416,7 +434,7 @@ class ACWDClient:
         meter_details = self._parse_meter_response(bind_result)
 
         if meter_details is None:
-            # Parse/validation failed — leave existing meter number unchanged
+            # Parse/validation failed: leave existing meter number unchanged
             return
 
         if not meter_details:
@@ -426,18 +444,18 @@ class ACWDClient:
 
         self._water_meter_number = self._select_meter(meter_details)
 
-    def _refresh_csrf_token(self):
-        """Fetch the usage page and update self.csrf_token if a fresh token is found.
+    def _refresh_csrf_token(self, page=PAGE_USAGE):
+        """Fetch a portal page and update self.csrf_token if a fresh token is found.
 
-        Non-fatal: logs warnings on network errors and continues silently
-        if no token is found.
+        Network errors are logged and re-raised so no caller posts with a stale
+        token. A non-200 status or a page without a token leaves the token as is.
         """
-        usage_page_url = f"{self.base_url}{PAGE_USAGE}"
+        page_url = f"{self.base_url}{page}"
         try:
-            page_response = self.session.get(usage_page_url, timeout=HTTP_TIMEOUT)
+            page_response = self.session.get(page_url, timeout=HTTP_TIMEOUT)
         except (requests.Timeout, requests.ConnectionError) as e:
-            _LOGGER.warning(LOG_NETWORK_ERROR, usage_page_url, e)
-            return
+            _LOGGER.warning(LOG_NETWORK_ERROR, page_url, e)
+            raise
 
         if page_response.status_code != 200:
             return
@@ -448,7 +466,93 @@ class ACWDClient:
             fresh_csrf = csrf_input.get("value", "")
             if fresh_csrf:
                 self.csrf_token = fresh_csrf
-                _LOGGER.info("Got fresh CSRF token from usage page")
+                _LOGGER.info("Got fresh CSRF token from %s", page)
+
+    def _post_authentication(self, method, body):
+        """POST a WebMethod on Authentication.aspx.
+
+        Returns the response, or None on a non-200 status. Raises SessionExpired
+        when the portal answers that the challenge is gone; network errors propagate.
+        """
+        url = f"{self.base_url}{PAGE_AUTHENTICATION}/{method}"
+        try:
+            response = self.session.post(
+                url,
+                json=body,
+                headers={
+                    HEADER_CONTENT_TYPE: CONTENT_TYPE_JSON,
+                    HEADER_REFERER: f"{self.base_url}{PAGE_AUTHENTICATION}",
+                    HEADER_X_REQUESTED_WITH: VALUE_XML_HTTP_REQUEST,
+                    "User-Agent": USER_AGENT,
+                    "CSRFToken": self.csrf_token,
+                },
+                timeout=HTTP_TIMEOUT,
+            )
+        except (requests.Timeout, requests.ConnectionError) as e:
+            _LOGGER.warning(LOG_NETWORK_ERROR, url, e)
+            raise
+
+        if response.status_code != 200:
+            _LOGGER.error("%s failed with status code: %s", method, response.status_code)
+            return None
+
+        try:
+            result = response.json()
+        except ValueError:
+            return response
+        if isinstance(result, dict) and result.get(KEY_D) == VALUE_SESSION_EXPIRED:
+            raise SessionExpired
+        return response
+
+    def send_code(self, channel):
+        """Ask the portal to send a one-time code over MFA_CHANNEL_SMS or MFA_CHANNEL_EMAIL.
+
+        Returns True when the portal reports the code was sent. Never called by login().
+        """
+        if channel not in (MFA_CHANNEL_SMS, MFA_CHANNEL_EMAIL):
+            raise ValueError("unsupported verification channel")
+        self._refresh_csrf_token(PAGE_AUTHENTICATION)
+        self._mfa_channel = channel
+        response = self._post_authentication(
+            "CreateTwoFactorAuthenticationToken", {"authenticationType": channel, "isEdgeBrowser": False}
+        )
+        if response is None:
+            return False
+        try:
+            data = parse_api_response(response.json(), endpoint="CreateTwoFactorAuthenticationToken")
+            status = data[KEY_DT_RESPONSE][0][KEY_DT_STATUS]
+        except (ValueError, KeyError, IndexError, TypeError) as err:
+            _LOGGER.error("Unexpected send code response: %s", type(err).__name__)
+            return False
+        _LOGGER.info("Send code status: %s", status)
+        return str(status) == "1"
+
+    def verify_code(self, code):
+        """Submit the one-time code; True once logged in, False if rejected (retryable)."""
+        if self._mfa_channel is None:
+            raise RuntimeError("Call send_code() before verify_code().")
+        code = str(code).strip()
+        if not code:
+            raise ValueError("verification code is empty")
+        self._refresh_csrf_token(PAGE_AUTHENTICATION)
+        response = self._post_authentication(
+            "VerifyTwoFactorAuthenticationTokenAsync",
+            {"token": code, "authenticationType": self._mfa_channel, "isEdgeBrowser": False},
+        )
+        if response is None:
+            return False
+        try:
+            data = parse_api_response(response.json(), endpoint="VerifyTwoFactorAuthenticationTokenAsync")
+        except ValueError as err:
+            _LOGGER.error("Unexpected verify code response: %s", type(err).__name__)
+            return False
+        if isinstance(data, dict) and KEY_DT_RESPONSE in data:
+            _LOGGER.warning("Verification code rejected")
+            return False
+        if not self._parse_validate_response(response):
+            return False
+        self.logged_in = True
+        return True
 
     @staticmethod
     def _format_api_date(str_date):

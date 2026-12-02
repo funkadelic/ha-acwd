@@ -283,8 +283,8 @@ class TestLoadWaterUsageTimeoutPropagation:
             client.get_usage_data(mode="B")
 
 
-class TestCsrfRefreshTimeoutNonFatal:
-    """Test 5b: usage_page_url CSRF GET timeout logs warning and does NOT raise."""
+class TestCsrfRefreshTimeoutPropagates:
+    """Test 5b: usage_page_url CSRF GET timeout logs a warning and re-raises."""
 
     @pytest.mark.parametrize(
         "error",
@@ -294,18 +294,18 @@ class TestCsrfRefreshTimeoutNonFatal:
         ],
         ids=["timeout", "connection_error"],
     )
-    def test_csrf_refresh_does_not_raise(self, error):
-        """Test 5b: Network error on CSRF refresh GET does not raise — get_usage_data() continues."""
+    def test_csrf_refresh_network_error_propagates(self, error):
+        """Test 5b: Network error on CSRF refresh GET propagates and no usage POST is made."""
         client = _make_logged_in_client(meter_cached=True)
 
         with (
             patch.object(client.session, "get", side_effect=_raising(error)),
             patch.object(client.session, "post", side_effect=_returning(_mock_usage_json())) as mock_post,
+            pytest.raises(type(error)),
         ):
-            result = client.get_usage_data(mode="B")
+            client.get_usage_data(mode="B")
 
-        mock_post.assert_called_once()
-        assert result == {"objUsageGenerationResultSetTwo": []}
+        mock_post.assert_not_called()
 
     @pytest.mark.parametrize(
         "error",
@@ -325,6 +325,7 @@ class TestCsrfRefreshTimeoutNonFatal:
             caplog.at_level(logging.WARNING),
             patch.object(client.session, "get", side_effect=_raising(error)),
             patch.object(client.session, "post", side_effect=_returning(_mock_usage_json())),
+            pytest.raises(type(error)),
         ):
             client.get_usage_data(mode="B")
 
