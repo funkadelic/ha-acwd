@@ -22,6 +22,7 @@ from .const import (
     CONF_SESSION_COOKIES,
     DEFAULT_RATE_PER_UNIT,
     DOMAIN,
+    MFA_CHANNEL_MASKED_ATTR,
     MFA_CHANNEL_OPTIONS,
 )
 
@@ -158,7 +159,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     async def _async_route_challenge(self) -> config_entries.ConfigFlowResult:
         """Ask for a channel, or skip the question when the portal offers one or none."""
         challenge = self._challenge
-        offered = [key for key, masked in (("sms", challenge.masked_phone), ("email", challenge.masked_email)) if masked]
+        offered = [key for key, attr in MFA_CHANNEL_MASKED_ATTR.items() if getattr(challenge, attr)]
         if not offered:
             return self.async_abort(reason="no_code_channel")
         if len(offered) == 1:
@@ -209,7 +210,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             if verified:
                 return await self._async_finish()
             errors["base"] = error
-        masked = self._challenge.masked_phone if self._channel == "sms" else self._challenge.masked_email
+        masked = getattr(self._challenge, MFA_CHANNEL_MASKED_ATTR[self._channel])
         return self.async_show_form(
             step_id="code",
             data_schema=STEP_CODE_DATA_SCHEMA,

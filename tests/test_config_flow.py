@@ -8,7 +8,7 @@ import pytest
 import requests
 
 from custom_components.acwd.config_flow import STEP_USER_DATA_SCHEMA, ConfigFlow
-from custom_components.acwd.const import MFA_CHANNEL_OPTIONS
+from custom_components.acwd.const import MFA_CHANNEL_MASKED_ATTR, MFA_CHANNEL_OPTIONS
 from tests.test_acwd_api import _login_page_response, _update_state_response, _validate_login_response
 
 # -- Fixtures ----------------------------------------------------------------
@@ -157,6 +157,7 @@ def test_translation_files_match():
     }
     assert set(config["abort"]) == {"already_configured", "no_code_channel", "reauth_successful", "unique_id_mismatch"}
     assert set(strings["selector"]["channel"]["options"]) == set(MFA_CHANNEL_OPTIONS)
+    assert set(MFA_CHANNEL_MASKED_ATTR) == set(MFA_CHANNEL_OPTIONS)
     for text in (*_leaves(config), *_leaves(strings["selector"])):
         assert isinstance(text, str)
         assert text

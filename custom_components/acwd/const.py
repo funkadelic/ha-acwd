@@ -50,6 +50,8 @@ MFA_CHANNEL_SMS = 1
 MFA_CHANNEL_EMAIL = 2
 # Form option value to the portal channel number.
 MFA_CHANNEL_OPTIONS = {"sms": MFA_CHANNEL_SMS, "email": MFA_CHANNEL_EMAIL}
+# Form option value to the MfaRequired attribute holding its masked destination.
+MFA_CHANNEL_MASKED_ATTR = {"sms": "masked_phone", "email": "masked_email"}
 
 # -- Logging Messages ------------------------------------------------------
 LOG_NETWORK_ERROR = "Network error reaching %s: %s"
