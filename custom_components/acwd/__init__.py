@@ -107,6 +107,16 @@ def _rate_per_unit(entry: ConfigEntry) -> float:
     return entry.options.get(CONF_RATE_PER_UNIT, DEFAULT_RATE_PER_UNIT)
 
 
+async def _async_client_job(hass: HomeAssistant, func, *args):
+    """Run a shared-client call in the executor; if cancelled, let it finish so the session lock still covers it."""
+    job = asyncio.ensure_future(hass.async_add_executor_job(func, *args))
+    try:
+        return await asyncio.shield(job)
+    except asyncio.CancelledError:
+        await asyncio.wait([job])
+        raise
+
+
 async def handle_import_hourly(call: ServiceCall) -> None:
     """Handle the import_hourly_data service call."""
     hass = call.hass
@@ -133,7 +143,8 @@ async def handle_import_hourly(call: ServiceCall) -> None:
 
             # Fetch hourly data
             hourly_type = "Q" if granularity == "quarter_hourly" else "H"
-            data = await hass.async_add_executor_job(
+            data = await _async_client_job(
+                hass,
                 client.get_usage_data,
                 "H",  # mode
                 None,  # date_from
@@ -201,7 +212,8 @@ async def handle_import_daily(call: ServiceCall) -> None:
             end_str = end_date.strftime(DATE_FORMAT_SLASH_MDY)
 
             # Fetch daily data (also triggers meter discovery)
-            data = await hass.async_add_executor_job(
+            data = await _async_client_job(
+                hass,
                 client.get_usage_data,
                 "D",  # mode
                 start_str,  # date_from
@@ -295,10 +307,11 @@ class ACWDDataUpdateCoordinator(DataUpdateCoordinator):
     async def async_session(self) -> AsyncIterator[ACWDClient]:
         """Yield the shared client under the lock, logging in only when the session is missing or expired."""
         async with self.client_lock:
+            alive = self.client.logged_in and await _async_client_job(self.hass, self.client.session_valid)
+            if not alive and not await _async_client_job(self.hass, self.client.login):
+                raise UpdateFailed(ERROR_LOGIN_FAILED)
+            # Persist only a confirmed session, and keep it even if the work below fails.
             try:
-                alive = self.client.logged_in and await self.hass.async_add_executor_job(self.client.session_valid)
-                if not alive and not await self.hass.async_add_executor_job(self.client.login):
-                    raise UpdateFailed(ERROR_LOGIN_FAILED)
                 yield self.client
             finally:
                 self._async_persist_session()
@@ -319,7 +332,7 @@ class ACWDDataUpdateCoordinator(DataUpdateCoordinator):
         try:
             async with self.async_session():
                 # Get billing cycle data (mode='B' for complete summary data)
-                data = await self.hass.async_add_executor_job(self.client.get_usage_data, "B")
+                data = await _async_client_job(self.hass, self.client.get_usage_data, "B")
 
                 if not data:
                     raise UpdateFailed("No data returned from ACWD portal")
@@ -363,7 +376,8 @@ class ACWDDataUpdateCoordinator(DataUpdateCoordinator):
             date_str = today.strftime(DATE_FORMAT_SLASH_MDY)
 
             # Fetch hourly data (already logged in)
-            data = await self.hass.async_add_executor_job(
+            data = await _async_client_job(
+                self.hass,
                 self.client.get_usage_data,
                 "H",  # mode
                 None,  # date_from
@@ -447,7 +461,8 @@ class ACWDDataUpdateCoordinator(DataUpdateCoordinator):
             date_str = yesterday.strftime(DATE_FORMAT_SLASH_MDY)
 
             # Fetch hourly data (already logged in)
-            data = await self.hass.async_add_executor_job(
+            data = await _async_client_job(
+                self.hass,
                 self.client.get_usage_data,
                 "H",  # mode
                 None,  # date_from

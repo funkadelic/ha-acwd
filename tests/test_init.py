@@ -6,7 +6,7 @@ implemented in Phase 2 Plan 02.
 
 import asyncio
 import datetime
-from contextlib import asynccontextmanager
+import threading
 from unittest.mock import AsyncMock, MagicMock, Mock, call, patch
 
 import pytest
@@ -19,7 +19,6 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.acwd import (
     DOMAIN,
-    ERROR_LOGIN_FAILED,
     PLATFORMS,
     SERVICE_IMPORT_DAILY,
     SERVICE_IMPORT_HOURLY,
@@ -36,14 +35,6 @@ from tests.helpers import make_mock_entry as _make_mock_entry
 from tests.helpers import make_mock_hass as _make_mock_hass
 from tests.test_acwd_api import _bind_meter_response, _load_water_usage_response, _usage_page_response
 from tests.test_acwd_api_mfa import BILLING, _code_login_get, _code_login_post
-
-
-@asynccontextmanager
-async def _failed_login_session():
-    """Stand in for a coordinator session whose login was rejected."""
-    raise UpdateFailed(ERROR_LOGIN_FAILED)
-    yield  # pragma: no cover
-
 
 # ---------------------------------------------------------------------------
 # SRVC-01: Domain-level service registration
@@ -518,22 +509,26 @@ class TestHandleImportHourlyErrors:
     """Tests for handle_import_hourly error paths beyond validation."""
 
     async def test_login_failure_raises_error(self):
-        """A rejected login in the shared session raises HomeAssistantError."""
+        """A rejected login in the shared session raises HomeAssistantError before any portal fetch."""
 
-        hass = _make_mock_hass()
-        entry = _make_mock_entry()
-        coordinator = _make_mock_coordinator(entry)
-        hass.data[DOMAIN] = {entry.entry_id: coordinator}
+        coordinator = _make_stub_coordinator()
+        coordinator.client.login.return_value = False
+        hass = coordinator.hass
+        hass.data[DOMAIN] = {coordinator.entry.entry_id: coordinator}
 
         past_date = datetime.date.today() - datetime.timedelta(days=2)
         call = MagicMock()
         call.hass = hass
         call.data = {"date": past_date, "granularity": "hourly"}
 
-        coordinator.async_session = _failed_login_session
-
-        with pytest.raises(HomeAssistantError, match="Failed to login"):
+        with (
+            patch("custom_components.acwd.async_import_hourly_statistics", new_callable=AsyncMock) as mock_import,
+            pytest.raises(HomeAssistantError, match="Failed to login"),
+        ):
             await handle_import_hourly(call)
+
+        coordinator.client.get_usage_data.assert_not_called()
+        mock_import.assert_not_called()
 
     async def test_no_data_returned_raises_error(self):
         """API returning None raises HomeAssistantError."""
@@ -604,12 +599,12 @@ class TestHandleImportDailyErrors:
     """Tests for handle_import_daily error paths beyond validation."""
 
     async def test_login_failure_raises_error(self):
-        """A rejected login in the shared session raises HomeAssistantError."""
+        """A rejected login in the shared session raises HomeAssistantError before any portal fetch."""
 
-        hass = _make_mock_hass()
-        entry = _make_mock_entry()
-        coordinator = _make_mock_coordinator(entry)
-        hass.data[DOMAIN] = {entry.entry_id: coordinator}
+        coordinator = _make_stub_coordinator()
+        coordinator.client.login.return_value = False
+        hass = coordinator.hass
+        hass.data[DOMAIN] = {coordinator.entry.entry_id: coordinator}
 
         call = MagicMock()
         call.hass = hass
@@ -618,10 +613,14 @@ class TestHandleImportDailyErrors:
             "end_date": datetime.date(2025, 12, 5),
         }
 
-        coordinator.async_session = _failed_login_session
-
-        with pytest.raises(HomeAssistantError, match="Failed to login"):
+        with (
+            patch("custom_components.acwd.async_import_daily_statistics", new_callable=AsyncMock) as mock_import,
+            pytest.raises(HomeAssistantError, match="Failed to login"),
+        ):
             await handle_import_daily(call)
+
+        coordinator.client.get_usage_data.assert_not_called()
+        mock_import.assert_not_called()
 
     async def test_no_data_returned_raises_error(self):
         """API returning None raises HomeAssistantError."""
@@ -963,7 +962,6 @@ class TestCoordinatorAsyncUpdateData:
 
     async def test_login_failure_raises_update_failed(self):
         """Login returning False raises UpdateFailed."""
-        from homeassistant.helpers.update_coordinator import UpdateFailed
 
         coord = self._make_coordinator()
         coord.client.login.return_value = False
@@ -973,7 +971,6 @@ class TestCoordinatorAsyncUpdateData:
 
     async def test_no_data_raises_update_failed(self):
         """No data returned raises UpdateFailed."""
-        from homeassistant.helpers.update_coordinator import UpdateFailed
 
         coord = self._make_coordinator()
         coord.client.login.return_value = True
@@ -984,7 +981,6 @@ class TestCoordinatorAsyncUpdateData:
 
     async def test_requests_timeout_raises_update_failed(self):
         """requests.Timeout raises UpdateFailed with network error message and retry_after=300."""
-        from homeassistant.helpers.update_coordinator import UpdateFailed
 
         coord = self._make_coordinator()
         coord.client.login.side_effect = requests.Timeout("timed out")
@@ -996,7 +992,6 @@ class TestCoordinatorAsyncUpdateData:
 
     async def test_requests_connection_error_raises_update_failed(self):
         """requests.ConnectionError raises UpdateFailed with network error message and retry_after=300."""
-        from homeassistant.helpers.update_coordinator import UpdateFailed
 
         coord = self._make_coordinator()
         coord.client.login.side_effect = requests.ConnectionError("refused")
@@ -1008,7 +1003,6 @@ class TestCoordinatorAsyncUpdateData:
 
     async def test_generic_exception_raises_update_failed(self):
         """A generic exception raises UpdateFailed."""
-        from homeassistant.helpers.update_coordinator import UpdateFailed
 
         coord = self._make_coordinator()
         coord.client.login.side_effect = RuntimeError("unexpected")
@@ -1018,7 +1012,6 @@ class TestCoordinatorAsyncUpdateData:
 
     async def test_generic_exception_has_no_retry_after(self):
         """A generic exception raises UpdateFailed without retry_after."""
-        from homeassistant.helpers.update_coordinator import UpdateFailed
 
         coord = self._make_coordinator()
         coord.client.login.side_effect = RuntimeError("unexpected")
@@ -1030,7 +1023,6 @@ class TestCoordinatorAsyncUpdateData:
 
     async def test_login_failure_update_failed_has_no_retry_after(self):
         """Login returning False raises UpdateFailed without retry_after."""
-        from homeassistant.helpers.update_coordinator import UpdateFailed
 
         coord = self._make_coordinator()
         coord.client.login.return_value = False
@@ -1060,7 +1052,6 @@ class TestCoordinatorAsyncUpdateData:
 
     async def test_no_logout_when_login_raises(self):
         """A failing login does not trigger a logout."""
-        from homeassistant.helpers.update_coordinator import UpdateFailed
 
         coord = self._make_coordinator()
         coord.client.login.side_effect = RuntimeError("boom")
@@ -1072,7 +1063,6 @@ class TestCoordinatorAsyncUpdateData:
 
     async def test_no_logout_when_sub_import_raises(self):
         """A failing sub-import does not trigger a logout."""
-        from homeassistant.helpers.update_coordinator import UpdateFailed
 
         coord = self._ready(self._make_coordinator())
         coord.client.login.return_value = True
@@ -1112,7 +1102,6 @@ class TestCoordinatorAsyncUpdateData:
 
     async def test_session_probe_network_error_retries_without_login(self):
         """A probe network error is transient: retry later and never log in."""
-        from homeassistant.helpers.update_coordinator import UpdateFailed
 
         coord = self._make_coordinator()
         coord.client.logged_in = True
@@ -1123,10 +1112,54 @@ class TestCoordinatorAsyncUpdateData:
 
         assert exc_info.value.retry_after == 300
         coord.client.login.assert_not_called()
+        coord.client.get_usage_data.assert_not_called()
+
+    async def test_session_is_ready_before_the_first_usage_request(self):
+        """The probe and any renewal finish before the first usage request."""
+        calls = []
+        coord = self._ready(self._make_coordinator(), logged_in=True)
+        coord.client.session_valid = Mock(side_effect=lambda: calls.append("probe") or False)
+        coord.client.login = Mock(side_effect=lambda: calls.append("login") or True)
+        coord.client.get_usage_data = Mock(side_effect=lambda *_: calls.append("usage") or {"summary": "data"})
+
+        await coord._async_update_data()
+
+        assert calls == ["probe", "login", "usage"]
+
+    async def test_challenged_login_does_not_persist_cookies(self):
+        """Cookies from a challenged login are never saved to the entry."""
+        from custom_components.acwd.acwd_api import MfaRequired
+
+        coord = self._make_coordinator()
+        coord.client.session_cookies = {"ASP.NET_SessionId": "challenged"}
+        coord.client.login.side_effect = MfaRequired("XXXXXX9876", None)
+
+        with pytest.raises(ConfigEntryAuthFailed):
+            await coord._async_update_data()
+
+        coord.hass.config_entries.async_update_entry.assert_not_called()
+
+    async def test_cancelled_client_job_holds_the_lock_until_it_finishes(self):
+        """A cancelled poll keeps the session lock until its running portal call returns."""
+        started, release = threading.Event(), threading.Event()
+        loop = asyncio.get_running_loop()
+        coord = self._ready(self._make_coordinator(), logged_in=True, session_valid=Mock(return_value=True))
+        coord.hass.async_add_executor_job = lambda func, *args: loop.run_in_executor(None, func, *args)
+        coord.client.get_usage_data = Mock(side_effect=lambda *_: (started.set(), release.wait(5)))
+
+        task = asyncio.create_task(coord._async_update_data())
+        await loop.run_in_executor(None, started.wait, 5)
+        task.cancel()
+        await asyncio.sleep(0.05)
+        assert coord.client_lock.locked()
+
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert not coord.client_lock.locked()
 
     async def test_mfa_challenge_raises_config_entry_auth_failed(self):
         """A challenged login becomes an auth failure, not a transient UpdateFailed."""
-        from homeassistant.helpers.update_coordinator import UpdateFailed
 
         from custom_components.acwd.acwd_api import MfaRequired
 
@@ -1166,7 +1199,6 @@ class TestCoordinatorAsyncUpdateData:
 
     async def test_persist_runs_when_poll_body_raises(self):
         """Cookies refreshed by a login are still saved when the poll body fails."""
-        from homeassistant.helpers.update_coordinator import UpdateFailed
 
         coord = self._ready(self._make_coordinator())
         coord.client.login.return_value = True
@@ -1810,14 +1842,27 @@ class TestServiceSharedSession:
         client.get_usage_data.return_value = {"objUsageGenerationResultSetTwo": HOURLY_RECORDS}
         stub = _make_stub_coordinator(client)
         stub.hass.data[DOMAIN] = {stub.entry.entry_id: stub}
-        order = []
+        first_in, release = asyncio.Event(), asyncio.Event()
+        fetches = []
 
-        async def fake_import(*_args):
-            order.append("start")
-            await asyncio.sleep(0)
-            order.append("end")
+        async def gated_job(func, *args):
+            fetches.append(func)
+            if len(fetches) == 2:  # the first call's usage fetch, after its probe
+                first_in.set()
+                await release.wait()
+            return func(*args)
 
-        with patch("custom_components.acwd.async_import_hourly_statistics", side_effect=fake_import):
-            await asyncio.gather(handle_import_hourly(_hourly_call(stub)), handle_import_hourly(_hourly_call(stub)))
+        stub.hass.async_add_executor_job = gated_job
 
-        assert order == ["start", "end", "start", "end"]
+        with patch("custom_components.acwd.async_import_hourly_statistics", new_callable=AsyncMock):
+            first = asyncio.create_task(handle_import_hourly(_hourly_call(stub)))
+            await first_in.wait()
+            second = asyncio.create_task(handle_import_hourly(_hourly_call(stub)))
+            for _ in range(5):
+                await asyncio.sleep(0)
+            assert len(fetches) == 2  # the second call is still waiting for the lock
+
+            release.set()
+            await asyncio.gather(first, second)
+
+        assert len(fetches) == 4
