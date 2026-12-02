@@ -92,22 +92,22 @@ def choose_channel(challenge):
     """Return the delivery channel for the code, or None when there is no usable choice."""
     options = []
     if challenge.masked_phone:
-        options.append((MFA_CHANNEL_SMS, "SMS", challenge.masked_phone))
+        options.append((MFA_CHANNEL_SMS, "SMS"))
     if challenge.masked_email:
-        options.append((MFA_CHANNEL_EMAIL, "email", challenge.masked_email))
+        options.append((MFA_CHANNEL_EMAIL, "email"))
 
     if not options:
         print("[FAIL] The portal offered no delivery channel for the code")
         return None
     if len(options) == 1:
-        channel, label, masked = options[0]
-        print(f"The code will be sent by {label} to {masked}")
+        channel, label = options[0]
+        print(f"The code will be sent by {label}")
         return channel
 
-    for channel, label, masked in options:
-        print(f"  [{channel}] {label} to {masked}")
+    for channel, label in options:
+        print(f"  [{channel}] {label}")
     answer = input(f"Send the code by [{MFA_CHANNEL_SMS}] SMS or [{MFA_CHANNEL_EMAIL}] email: ").strip()
-    for channel, _, _ in options:
+    for channel, _ in options:
         if answer == str(channel):
             return channel
     print("[FAIL] That choice is not recognized")

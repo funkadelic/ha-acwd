@@ -63,7 +63,7 @@ python test_login.py
 
 ### Accounts that require a verification code
 
-If the portal asks for a one-time code, the script shows the masked phone and email the portal offers and asks which one to use (it does not ask when only one is offered), sends the code, and asks you to enter it. You get three tries, then the script stops so the portal does not lock the account. The script logs in once per run, so every run asks for a new code. Run it from a terminal: without input it stops instead of waiting for a code.
+If the portal asks for a one-time code, the script asks whether to send it by SMS or email (it does not ask when only one is offered), sends the code, and asks you to enter it. You get three tries, then the script stops so the portal does not lock the account. The script logs in once per run, so every run asks for a new code. Run it from a terminal: without input it stops instead of waiting for a code.
 
 ## What the Tests Do
 
@@ -168,7 +168,6 @@ Test Summary:
 - Never hardcode credentials in the script
 - `.gitignore` is configured to exclude credential files
 - Use environment variables for automated testing
-- The output shows the masked phone and email the portal offers, so trim them before posting output in an issue
 
 ## Troubleshooting
 
