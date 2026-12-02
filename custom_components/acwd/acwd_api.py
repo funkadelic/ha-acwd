@@ -7,6 +7,7 @@ Exception handling patterns:
   IndexError); raises on network errors (Timeout, ConnectionError) and HTTP errors
   (HTTPError via raise_for_status). Callers use the bool return for auth flow;
   network/HTTP exceptions propagate for infrastructure-level failure handling.
+  login() raises MfaRequired when the portal answers with the one-time-code challenge.
 - get_usage_data(): returns None on parse or data failures; raises RuntimeError if
   called before login(); raises on network errors from LoadWaterUsage. Callers check
   None for graceful degradation.
@@ -23,8 +24,11 @@ from .const import (
     DATE_FORMAT_LONG,
     HTTP_TIMEOUT,
     KEY_D,
+    KEY_MASKED_EMAIL,
+    KEY_MASKED_PHONE,
     KEY_MESSAGE,
     KEY_STATUS,
+    KEY_TABLE,
     LOG_NETWORK_ERROR,
 )
 from .helpers import parse_api_response, parse_date_mdy
@@ -44,6 +48,15 @@ VALUE_XML_HTTP_REQUEST = "XMLHttpRequest"
 # Parser constants
 PARSER_HTML = "html.parser"
 FIELD_CSRF_TOKEN = "hdnCSRFToken"  # form field name, not a secret
+
+
+class MfaRequired(Exception):
+    """The portal wants a one-time code before it will finish the login."""
+
+    def __init__(self, masked_phone=None, masked_email=None):
+        super().__init__("verification code required")
+        self.masked_phone = masked_phone
+        self.masked_email = masked_email
 
 
 class ACWDClient:
@@ -109,6 +122,18 @@ class ACWDClient:
         except (requests.Timeout, requests.ConnectionError) as e:
             _LOGGER.warning(LOG_NETWORK_ERROR, dashboard_url, e)
 
+    @staticmethod
+    def _raise_if_challenge(login_data):
+        """Raise MfaRequired when login_data is the one-time-code challenge table."""
+        if not isinstance(login_data, dict):
+            return
+        table = login_data.get(KEY_TABLE)
+        if not (isinstance(table, list) and table and isinstance(table[0], dict)):
+            return
+        row = table[0]
+        if KEY_MASKED_PHONE in row or KEY_MASKED_EMAIL in row:
+            raise MfaRequired(row.get(KEY_MASKED_PHONE), row.get(KEY_MASKED_EMAIL))
+
     def _parse_validate_response(self, validate_response):
         """Parse the validateLogin HTTP response and apply login logic.
 
@@ -145,6 +170,8 @@ class ACWDClient:
                 error_info = login_data["dtResponse"][0]
                 _LOGGER.error("Login failed: %s", error_info.get(KEY_MESSAGE, "Unknown error"))
                 return False
+
+            self._raise_if_challenge(login_data)
 
             # Handle success response format (array with STATUS)
             if not (isinstance(login_data, list) and len(login_data) > 0):

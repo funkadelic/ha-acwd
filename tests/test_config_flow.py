@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 import requests
 
+from custom_components.acwd.acwd_api import MfaRequired
 from custom_components.acwd.config_flow import (
     STEP_USER_DATA_SCHEMA,
     CannotConnect,
@@ -12,6 +13,7 @@ from custom_components.acwd.config_flow import (
     InvalidAuth,
     validate_input,
 )
+from tests.test_acwd_api import _login_page_response, _update_state_response, _validate_login_response
 
 # -- Fixtures ----------------------------------------------------------------
 
@@ -94,6 +96,22 @@ class TestValidateInput:
             await validate_input(mock_hass, USER_INPUT)
 
 
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_validate_input_propagates_mfa_required(mock_hass):
+    """MfaRequired from login escapes validate_input and no logout is attempted."""
+    mock_client = MagicMock()
+    mock_client.login.side_effect = MfaRequired("XXXXXX9876", None)
+
+    with (
+        patch("custom_components.acwd.config_flow.ACWDClient", return_value=mock_client),
+        pytest.raises(MfaRequired),
+    ):
+        await validate_input(mock_hass, USER_INPUT)
+
+    mock_client.logout.assert_not_called()
+
+
 # -- ConfigFlow.async_step_user tests ----------------------------------------
 
 
@@ -160,6 +178,20 @@ class TestConfigFlowAsyncStepUser:
 
         assert result["type"] == "form"
         assert result["errors"] == {"base": "invalid_auth"}
+
+    async def test_challenged_login_shows_mfa_required(self, mock_hass):
+        """A challenged validateLogin reaches the form as mfa_required via the real client."""
+        flow = self._make_flow(mock_hass)
+        challenge = {"Table": [{"MaskedPhone": "XXXXXX9876", "MaskedEmail": "t*****9@example.com"}]}
+        session = MagicMock()
+        session.get.return_value = _login_page_response()
+        session.post.side_effect = [_update_state_response(), _validate_login_response(challenge)]
+
+        with patch("custom_components.acwd.acwd_api.requests.Session", return_value=session):
+            result = await flow.async_step_user(user_input=USER_INPUT)
+
+        assert result["type"] == "form"
+        assert result["errors"] == {"base": "mfa_required"}
 
     async def test_cannot_connect(self, mock_hass):
         """Verify cannot_connect error on CannotConnect."""

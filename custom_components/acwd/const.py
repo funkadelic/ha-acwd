@@ -28,6 +28,9 @@ TIME_FORMAT_12HR = "%I:%M %p"
 KEY_D = "d"
 KEY_STATUS = "STATUS"
 KEY_MESSAGE = "Message"
+KEY_TABLE = "Table"
+KEY_MASKED_PHONE = "MaskedPhone"
+KEY_MASKED_EMAIL = "MaskedEmail"
 
 # -- Logging Messages ------------------------------------------------------
 LOG_NETWORK_ERROR = "Network error reaching %s: %s"
