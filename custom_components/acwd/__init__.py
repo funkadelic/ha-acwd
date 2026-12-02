@@ -260,10 +260,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Unload a config entry.
-
-    Services stay registered: async_setup registers them once per HA run, and a reload does not call it again.
-    """
+    """Unload a config entry; services stay registered because a reload does not re-run async_setup."""
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     coordinator = hass.data.get(DOMAIN, {}).pop(entry.entry_id, None) if unload_ok else None
     if coordinator:

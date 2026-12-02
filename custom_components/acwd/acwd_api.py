@@ -14,8 +14,7 @@ Exception handling patterns:
 - logout(): closes the session and clears all sensitive state. ACWD uses session
   cookies so session.close() is sufficient; no server-side logout endpoint is needed.
 - restore_session(), session_cookies, session_valid(): resume a session from whitelisted
-  cookies. session_valid() lets network errors propagate (never reads as expired) and
-  no cookie value is ever logged.
+  cookies; network errors propagate and no cookie value is logged.
 - send_code(), verify_code(): finish a challenged login on the client that raised MfaRequired.
   verify_code() returns False only for a wrong code; SessionExpired means restart from login().
 """
@@ -449,11 +448,7 @@ class ACWDClient:
         self._water_meter_number = self._select_meter(meter_details)
 
     def _refresh_csrf_token(self, page=PAGE_USAGE):
-        """Fetch a portal page and update self.csrf_token if a fresh token is found.
-
-        Network errors are logged and re-raised so no caller posts with a stale
-        token. A non-200 status or a page without a token leaves the token as is.
-        """
+        """Update self.csrf_token from a portal page when it carries one; network errors propagate."""
         page_url = f"{self.base_url}{page}"
         try:
             page_response = self.session.get(page_url, timeout=HTTP_TIMEOUT)
@@ -473,10 +468,9 @@ class ACWDClient:
                 _LOGGER.info("Got fresh CSRF token from %s", page)
 
     def _post_authentication(self, method, body):
-        """POST a WebMethod on Authentication.aspx.
+        """POST a WebMethod on Authentication.aspx; None on a non-200 status.
 
-        Returns the response, or None on a non-200 status. Raises SessionExpired
-        when the portal answers that the challenge is gone; network errors propagate.
+        Raises SessionExpired when the portal says the challenge is gone; network errors propagate.
         """
         url = f"{self.base_url}{PAGE_AUTHENTICATION}/{method}"
         try:
