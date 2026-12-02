@@ -518,7 +518,7 @@ class TestHandleImportHourlyErrors:
     """Tests for handle_import_hourly error paths beyond validation."""
 
     async def test_login_failure_raises_error(self):
-        """Login returning False raises HomeAssistantError."""
+        """A rejected login in the shared session raises HomeAssistantError."""
 
         hass = _make_mock_hass()
         entry = _make_mock_entry()
@@ -604,7 +604,7 @@ class TestHandleImportDailyErrors:
     """Tests for handle_import_daily error paths beyond validation."""
 
     async def test_login_failure_raises_error(self):
-        """Login returning False raises HomeAssistantError."""
+        """A rejected login in the shared session raises HomeAssistantError."""
 
         hass = _make_mock_hass()
         entry = _make_mock_entry()
