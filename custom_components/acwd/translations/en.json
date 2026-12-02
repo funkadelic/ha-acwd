@@ -22,6 +22,17 @@
         "data": {
           "code": "Verification code"
         }
+      },
+      "reauth_confirm": {
+        "title": "Sign in to ACWD again",
+        "description": "ACWD wants a new verification code before {name} can keep importing water usage. Select Submit to get a code."
+      },
+      "reauth_password": {
+        "title": "Update your ACWD password",
+        "description": "Enter the current ACWD password for {name}.",
+        "data": {
+          "password": "Password"
+        }
       }
     },
     "error": {
@@ -34,7 +45,9 @@
     },
     "abort": {
       "already_configured": "Account is already configured",
-      "no_code_channel": "ACWD did not offer a phone number or email address to send a verification code to"
+      "no_code_channel": "ACWD did not offer a phone number or email address to send a verification code to",
+      "reauth_successful": "Signed in to ACWD again",
+      "unique_id_mismatch": "That sign-in belongs to a different ACWD account than this entry"
     }
   },
   "selector": {

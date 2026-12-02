@@ -145,7 +145,7 @@ def test_translation_files_match():
     assert strings["selector"] == english["selector"]
 
     config = strings["config"]
-    assert set(config["step"]) == {"user", "channel", "code"}
+    assert set(config["step"]) == {"user", "channel", "code", "reauth_confirm", "reauth_password"}
     assert set(config["error"]) == {
         "cannot_connect",
         "invalid_auth",
@@ -154,7 +154,7 @@ def test_translation_files_match():
         "code_expired",
         "code_not_sent",
     }
-    assert set(config["abort"]) == {"already_configured", "no_code_channel"}
+    assert set(config["abort"]) == {"already_configured", "no_code_channel", "reauth_successful", "unique_id_mismatch"}
     assert set(strings["selector"]["channel"]["options"]) == set(MFA_CHANNEL_OPTIONS)
     for text in (*_leaves(config), *_leaves(strings["selector"])):
         assert isinstance(text, str)

@@ -419,3 +419,19 @@ async def test_reauth_connection_error_stays_on_confirm(hass):
 
     assert result["step_id"] == "reauth_confirm"
     assert result["errors"] == {"base": "cannot_connect"}
+
+
+async def test_reauth_form_placeholders_match_strings(hass):
+    """Reauth forms supply the placeholders their description text uses."""
+    steps = json.loads((Path(__file__).parent.parent / "custom_components" / "acwd" / "strings.json").read_text())["config"][
+        "step"
+    ]
+    entry = _reauth_entry(hass)
+    with patch(CLIENT_PATH, return_value=_fake_client(login=MagicMock(return_value=False))):
+        flow = await _start_reauth(hass, entry)
+        confirm = await hass.config_entries.flow.async_configure(flow["flow_id"])
+        password = await _submit(hass, confirm, {})
+
+    for result in (confirm, password):
+        used = set(re.findall(r"{(\w+)}", steps[result["step_id"]]["description"]))
+        assert set(result["description_placeholders"]) == used
