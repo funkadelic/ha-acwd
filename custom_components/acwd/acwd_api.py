@@ -526,11 +526,12 @@ class ACWDClient:
         return str(status) == "1"
 
     @staticmethod
-    def _is_verify_lockout(data):
-        """True when a dtResponse carries the portal's too-many-attempts message."""
+    def _verify_failure_message(data):
+        """The Message of a dtResponse failure row, or None when the row is missing or malformed."""
         rows = data[KEY_DT_RESPONSE]
         row = rows[0] if isinstance(rows, list) and rows and isinstance(rows[0], dict) else {}
-        return VALUE_VERIFY_LOCKOUT in str(row.get(KEY_MESSAGE, ""))
+        message = row.get(KEY_MESSAGE)
+        return str(message) if message else None
 
     def verify_code(self, code):
         """Submit the one-time code: True once logged in, False for a wrong code (retry on this instance).
@@ -556,7 +557,11 @@ class ACWDClient:
             _LOGGER.error("Unexpected verify code response: %s", type(err).__name__)
             raise SessionExpired from None
         if isinstance(data, dict) and KEY_DT_RESPONSE in data:
-            if self._is_verify_lockout(data):
+            message = self._verify_failure_message(data)
+            if message is None:
+                _LOGGER.error("Unrecognized verify code failure response")
+                raise SessionExpired
+            if VALUE_VERIFY_LOCKOUT in message:
                 _LOGGER.warning("Verification locked after too many attempts")
                 raise SessionExpired
             _LOGGER.warning("Verification code rejected")
@@ -684,7 +689,8 @@ class ACWDClient:
 
     def restore_session(self, cookies):
         """Seed saved session cookies; session_valid() confirms them before use."""
-        for name, value in (cookies or {}).items():
+        cookies = {name: value for name, value in (cookies or {}).items() if name in SESSION_COOKIE_NAMES}
+        for name, value in cookies.items():
             # An explicit domain avoids a clash with the server's host-scoped cookie.
             self.session.cookies.set(name, value, domain=self._portal_host, path="/", secure=True)
         self.logged_in = bool(cookies)

@@ -203,7 +203,13 @@ class TestSessionProbeAndCookies:
             client.session_valid()
         assert any(r.levelname == "WARNING" and "usages.aspx" in r.getMessage() for r in caplog.records)
 
-    @pytest.mark.parametrize("cookies", [None, {}], ids=["none", "empty"])
+    def test_restore_session_drops_cookies_outside_the_whitelist(self):
+        client = _make_client()
+        client.restore_session({"ASP.NET_SessionId": "abc", "Other": "x"})
+        assert client.session.cookies.get_dict() == {"ASP.NET_SessionId": "abc"}
+        assert client.logged_in is True
+
+    @pytest.mark.parametrize("cookies", [None, {}, {"Other": "x"}], ids=["none", "empty", "only_unknown"])
     def test_restore_session_none_and_empty_stay_logged_out(self, cookies):
         client = _make_client()
         client.restore_session(cookies)
@@ -440,10 +446,11 @@ class TestVerifyCode:
         [[], ["row"], {"Message": "x"}, [{}]],
         ids=["empty", "row_not_dict", "not_list", "no_message"],
     )
-    def test_verify_code_malformed_rejection_is_false(self, rows):
+    def test_verify_code_malformed_rejection_raises_session_expired(self, rows):
         client, post, get = _sent_client(_json_resp({"dtResponse": rows}))
-        with post, get:
-            assert client.verify_code("123456") is False
+        with post, get, pytest.raises(SessionExpired):
+            client.verify_code("123456")
+        assert client.logged_in is False
 
     def test_verify_code_lockout_raises_session_expired(self):
         lockout = _json_resp({"dtResponse": [{"Message": "You exceeded the number of verification attempts."}]})
