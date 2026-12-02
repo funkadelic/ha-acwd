@@ -641,8 +641,8 @@ class ACWDClient:
         if self.csrf_token:
             headers["csrftoken"] = self.csrf_token
 
-        # Discover meter number if not cached
-        if self._water_meter_number is None:
+        # Discover meter number if not cached; an empty result is retried on the next fetch
+        if not self._water_meter_number:
             self._discover_meter(headers)
 
         # Use cached meter number

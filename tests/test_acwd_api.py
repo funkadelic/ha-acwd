@@ -719,6 +719,20 @@ class TestGetUsageDataPaths:
 
         assert client._water_meter_number == "AMI_METER_123"
 
+    def test_empty_meter_number_is_rediscovered_on_next_fetch(self):
+        """An empty discovered meter number is a cache miss, so the next fetch asks again."""
+        client = _make_logged_in_client(meter_cached=False)
+        client._water_meter_number = ""
+
+        bind_resp = _bind_meter_response([{"IsAMI": True, "MeterType": "W", "MeterNumber": "AMI_METER_123"}])
+        with (
+            patch.object(client.session, "get", return_value=_usage_page_response()),
+            patch.object(client.session, "post", side_effect=_make_post_dispatcher(bind_resp, _load_water_usage_response())),
+        ):
+            client.get_usage_data(mode="B")
+
+        assert client._water_meter_number == "AMI_METER_123"
+
     def test_bind_multi_meter_no_ami_uses_first_meter(self):
         """get_usage_data() falls back to first meter when no AMI meter is found."""
         client = _make_logged_in_client(meter_cached=False)
