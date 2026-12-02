@@ -301,3 +301,121 @@ async def test_reauth_challenged_end_to_end(hass, mock_setup_entry):
     assert send.kwargs["json"]["authenticationType"] == MFA_CHANNEL_SMS
     await hass.async_block_till_done()
     mock_setup_entry.assert_called_once()
+
+
+def _reauth_entry(hass):
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="12345",
+        title="ACWD - Test User",
+        data={**USER_INPUT, "session_cookies": {"ASP.NET_SessionId": "old"}},
+    )
+    entry.add_to_hass(hass)
+    return entry
+
+
+async def test_reauth_rejected_password_asks_for_new_password(hass):
+    """A rejected stored password is replaced on its own step and kept once the code is verified."""
+    entry = _reauth_entry(hass)
+    clients = [
+        _fake_client(login=MagicMock(return_value=False)),
+        _fake_client(login=MagicMock(return_value=False)),
+        _fake_client(login=MagicMock(side_effect=MfaRequired(PHONE, None))),
+    ]
+    with patch(CLIENT_PATH, side_effect=clients) as client_cls:
+        result = await _submit(hass, await _start_reauth(hass, entry), {})
+        assert result["step_id"] == "reauth_password"
+        assert result["errors"] == {"base": "invalid_auth"}
+
+        result = await _submit(hass, result, {"password": "wrong"})
+        assert result["step_id"] == "reauth_password"
+        assert result["errors"] == {"base": "invalid_auth"}
+
+        result = await _submit(hass, result, {"password": "newpass"})
+        assert result["step_id"] == "code"
+        result = await _submit(hass, result, {"code": "123456"})
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert entry.data["password"] == "newpass"  # NOSONAR
+    assert entry.data["username"] == "testuser"
+    assert client_cls.call_args_list[2].args == ("testuser", "newpass")
+
+
+async def test_reauth_password_kept_until_verified(hass, mock_setup_entry):
+    """A new password is not saved when the code step expires."""
+    entry = _reauth_entry(hass)
+    original = dict(entry.data)
+    clients = [
+        _fake_client(login=MagicMock(return_value=False)),
+        _fake_client(login=MagicMock(side_effect=MfaRequired(PHONE, None)), verify_code=MagicMock(side_effect=SessionExpired())),
+    ]
+    with patch(CLIENT_PATH, side_effect=clients):
+        result = await _submit(hass, await _start_reauth(hass, entry), {})
+        result = await _submit(hass, result, {"password": "newpass"})
+        result = await _submit(hass, result, {"code": "123456"})
+
+    assert result["step_id"] == "reauth_confirm"
+    assert result["errors"] == {"base": "code_expired"}
+    assert entry.data == original
+    await hass.async_block_till_done()
+    mock_setup_entry.assert_not_called()
+
+
+async def test_reauth_unchallenged_saves_cookies_and_reloads(hass, mock_setup_entry):
+    """With no challenge reauth saves the new session straight away."""
+    entry = _reauth_entry(hass)
+    client = _fake_client(login=MagicMock(return_value=True))
+    with patch(CLIENT_PATH, return_value=client):
+        result = await _submit(hass, await _start_reauth(hass, entry), {})
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert entry.data["session_cookies"] == COOKIES
+    client.send_code.assert_not_called()
+    await hass.async_block_till_done()
+    mock_setup_entry.assert_called_once()
+
+
+async def test_reauth_different_account_aborts(hass, mock_setup_entry):
+    """A login for another account leaves the entry untouched."""
+    entry = _reauth_entry(hass)
+    original = dict(entry.data)
+    client = _fake_client(user_info={"AccountNumber": "99999", "Name": "Other"})
+    with patch(CLIENT_PATH, return_value=client):
+        result = await _submit(hass, await _start_reauth(hass, entry), {})
+        result = await _submit(hass, result, {"channel": "sms"})
+        result = await _submit(hass, result, {"code": "123456"})
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "unique_id_mismatch"
+    assert entry.data == original
+    assert entry.unique_id == "12345"
+    await hass.async_block_till_done()
+    mock_setup_entry.assert_not_called()
+
+
+async def test_reauth_expired_returns_to_confirm(hass):
+    """An expired challenge goes back to the confirm step and the next submit uses a new client."""
+    entry = _reauth_entry(hass)
+    first = _fake_client(login=MagicMock(side_effect=MfaRequired(PHONE, None)), send_code=MagicMock(side_effect=SessionExpired()))
+    second = _fake_client()
+    with patch(CLIENT_PATH, side_effect=[first, second]) as client_cls:
+        result = await _submit(hass, await _start_reauth(hass, entry), {})
+        assert result["step_id"] == "reauth_confirm"
+        assert result["errors"] == {"base": "code_expired"}
+        await _submit(hass, result, {})
+
+    assert client_cls.call_count == 2
+    second.login.assert_called_once()
+
+
+async def test_reauth_connection_error_stays_on_confirm(hass):
+    """A network failure keeps the user on the confirm step."""
+    entry = _reauth_entry(hass)
+    client = _fake_client(login=MagicMock(side_effect=requests.ConnectionError("refused")))
+    with patch(CLIENT_PATH, return_value=client):
+        result = await _submit(hass, await _start_reauth(hass, entry), {})
+
+    assert result["step_id"] == "reauth_confirm"
+    assert result["errors"] == {"base": "cannot_connect"}

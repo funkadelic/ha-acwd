@@ -48,6 +48,8 @@ STEP_CHANNEL_DATA_SCHEMA = vol.Schema(
 
 STEP_CODE_DATA_SCHEMA = vol.Schema({vol.Required(CONF_CODE): str})
 
+STEP_REAUTH_PASSWORD_DATA_SCHEMA = vol.Schema({vol.Required(CONF_PASSWORD): str})
+
 
 class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     """Handle a config flow for ACWD Water Usage."""
@@ -124,6 +126,17 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             return self._async_show_start()
         return await self._async_login()
 
+    async def async_step_reauth_password(self, user_input: dict[str, Any] | None = None) -> config_entries.ConfigFlowResult:
+        """Ask for the current password after the portal rejected the stored one."""
+        if user_input is None:
+            return self.async_show_form(
+                step_id="reauth_password",
+                data_schema=STEP_REAUTH_PASSWORD_DATA_SCHEMA,
+                errors={"base": "invalid_auth"},
+            )
+        self._credentials[CONF_PASSWORD] = user_input[CONF_PASSWORD]
+        return await self._async_login()
+
     async def _async_login(self) -> config_entries.ConfigFlowResult:
         """Log in on a new client and route to the challenge or the entry."""
         self._client = ACWDClient(self._credentials[CONF_USERNAME], self._credentials[CONF_PASSWORD])
@@ -135,6 +148,8 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         if error:
             return self._async_show_start(error)
         if not logged_in:
+            if self.source == config_entries.SOURCE_REAUTH:
+                return await self.async_step_reauth_password()
             return self._async_show_start("invalid_auth")
         return await self._async_finish()
 
