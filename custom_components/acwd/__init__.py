@@ -2,22 +2,25 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import timedelta
 
 import requests
 import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME, Platform
-from homeassistant.core import HomeAssistant, ServiceCall
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.core import HomeAssistant, ServiceCall, callback
+from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
-from .acwd_api import ACWDClient
-from .const import CONF_RATE_PER_UNIT, DATE_FORMAT_SLASH_MDY, DEFAULT_RATE_PER_UNIT, DOMAIN
+from .acwd_api import ACWDClient, MfaRequired
+from .const import CONF_RATE_PER_UNIT, CONF_SESSION_COOKIES, DATE_FORMAT_SLASH_MDY, DEFAULT_RATE_PER_UNIT, DOMAIN
 from .helpers import local_midnight
 from .statistics import (
     async_import_daily_statistics,
@@ -39,6 +42,7 @@ SERVICE_IMPORT_DAILY = "import_daily_data"
 
 # Error messages
 ERROR_LOGIN_FAILED = "Failed to login to ACWD portal"
+ERROR_MFA_REQUIRED = "Verification code required to log in to the ACWD portal"
 
 # Time constants for morning import window
 MORNING_IMPORT_END_HOUR = 12  # Only import yesterday's data before noon
@@ -103,6 +107,16 @@ def _rate_per_unit(entry: ConfigEntry) -> float:
     return entry.options.get(CONF_RATE_PER_UNIT, DEFAULT_RATE_PER_UNIT)
 
 
+async def _async_client_job(hass: HomeAssistant, func, *args):
+    """Run a shared-client call in the executor; if cancelled, let it finish so the session lock still covers it."""
+    job = asyncio.ensure_future(hass.async_add_executor_job(func, *args))
+    try:
+        return await asyncio.shield(job)
+    except asyncio.CancelledError:
+        await asyncio.wait([job])
+        raise
+
+
 async def handle_import_hourly(call: ServiceCall) -> None:
     """Handle the import_hourly_data service call."""
     hass = call.hass
@@ -114,7 +128,7 @@ async def handle_import_hourly(call: ServiceCall) -> None:
     if date >= today:
         _LOGGER.debug("Service call rejected: date %s is today or future", date)
         raise ServiceValidationError(
-            "Date cannot be in the future. ACWD data has a reporting delay — use a date at least 1 day in the past."
+            "Date cannot be in the future. ACWD data has a reporting delay. Use a date at least 1 day in the past."
         )
 
     # Look up coordinator from hass.data[DOMAIN]
@@ -122,67 +136,56 @@ async def handle_import_hourly(call: ServiceCall) -> None:
     entry_id = call.data.get("entry_id")
     coordinator = _get_coordinator(domain_data, entry_id)
 
-    # Get credentials from coordinator's config entry
-    username = coordinator.entry.data[CONF_USERNAME]
-    password = coordinator.entry.data[CONF_PASSWORD]
-
-    # Create a new client instance for the service call (prevents session conflicts)
-    service_client = ACWDClient(username, password)
-
     try:
-        # Login with the new client
-        logged_in = await hass.async_add_executor_job(service_client.login)
-        if not logged_in:
-            raise HomeAssistantError(ERROR_LOGIN_FAILED)
+        async with coordinator.async_session() as client:
+            # Format date for API
+            date_str = date.strftime(DATE_FORMAT_SLASH_MDY)
 
-        # Format date for API
-        date_str = date.strftime(DATE_FORMAT_SLASH_MDY)
+            # Fetch hourly data
+            hourly_type = "Q" if granularity == "quarter_hourly" else "H"
+            data = await _async_client_job(
+                hass,
+                client.get_usage_data,
+                "H",  # mode
+                None,  # date_from
+                None,  # date_to
+                date_str,  # str_date
+                hourly_type,  # hourly_type
+            )
 
-        # Fetch hourly data
-        hourly_type = "Q" if granularity == "quarter_hourly" else "H"
-        data = await hass.async_add_executor_job(
-            service_client.get_usage_data,
-            "H",  # mode
-            None,  # date_from
-            None,  # date_to
-            date_str,  # str_date
-            hourly_type,  # hourly_type
-        )
+            if not data:
+                raise HomeAssistantError(f"No data returned for {date}")
 
-        if not data:
-            raise HomeAssistantError(f"No data returned for {date}")
+            # Get meter number from client
+            meter_number = client.meter_number
+            if not meter_number:
+                raise HomeAssistantError("Meter number not available")
 
-        # Get meter number from client
-        meter_number = service_client.meter_number
-        if not meter_number:
-            raise HomeAssistantError("Meter number not available")
+            # Extract hourly records
+            hourly_records = data.get("objUsageGenerationResultSetTwo", [])
 
-        # Extract hourly records
-        hourly_records = data.get("objUsageGenerationResultSetTwo", [])
+            if not hourly_records:
+                raise HomeAssistantError(f"No hourly data available for {date}")
 
-        if not hourly_records:
-            raise HomeAssistantError(f"No hourly data available for {date}")
+            # Import into statistics
+            date_dt = local_midnight(date)  # timezone-aware to prevent UTC baseline bugs
+            if granularity == "quarter_hourly":
+                await async_import_quarter_hourly_statistics(hass, meter_number, hourly_records, date_dt)
+            else:
+                await async_import_hourly_statistics(
+                    hass, meter_number, hourly_records, date_dt, _rate_per_unit(coordinator.entry)
+                )
 
-        # Import into statistics
-        date_dt = local_midnight(date)  # timezone-aware to prevent UTC baseline bugs
-        if granularity == "quarter_hourly":
-            await async_import_quarter_hourly_statistics(hass, meter_number, hourly_records, date_dt)
-        else:
-            await async_import_hourly_statistics(hass, meter_number, hourly_records, date_dt, _rate_per_unit(coordinator.entry))
+            _LOGGER.info("Successfully imported %s data for %s", granularity, date)
 
-        _LOGGER.info("Successfully imported %s data for %s", granularity, date)
-
+    except MfaRequired as err:
+        raise HomeAssistantError(ERROR_MFA_REQUIRED) from err
     except (requests.Timeout, requests.ConnectionError) as err:
         raise HomeAssistantError(f"Network error communicating with ACWD portal: {err}") from err
     except ServiceValidationError, HomeAssistantError:
         raise
     except Exception as err:
         raise HomeAssistantError(f"Error importing hourly data: {err}") from err
-    finally:
-        try:
-            await hass.async_add_executor_job(service_client.logout)
-        except Exception as logout_err:
-            _LOGGER.debug("Logout failed after hourly import: %s", logout_err)
 
 
 async def handle_import_daily(call: ServiceCall) -> None:
@@ -202,61 +205,48 @@ async def handle_import_daily(call: ServiceCall) -> None:
     entry_id = call.data.get("entry_id")
     coordinator = _get_coordinator(domain_data, entry_id)
 
-    # Get credentials from coordinator's config entry
-    username = coordinator.entry.data[CONF_USERNAME]
-    password = coordinator.entry.data[CONF_PASSWORD]
-
-    # Create a new client instance for the service call (prevents session conflicts)
-    service_client = ACWDClient(username, password)
-
     try:
-        # Login with the new client
-        logged_in = await hass.async_add_executor_job(service_client.login)
-        if not logged_in:
-            raise HomeAssistantError(ERROR_LOGIN_FAILED)
+        async with coordinator.async_session() as client:
+            # Format dates for API
+            start_str = start_date.strftime(DATE_FORMAT_SLASH_MDY)
+            end_str = end_date.strftime(DATE_FORMAT_SLASH_MDY)
 
-        # Format dates for API
-        start_str = start_date.strftime(DATE_FORMAT_SLASH_MDY)
-        end_str = end_date.strftime(DATE_FORMAT_SLASH_MDY)
+            # Fetch daily data (also triggers meter discovery)
+            data = await _async_client_job(
+                hass,
+                client.get_usage_data,
+                "D",  # mode
+                start_str,  # date_from
+                end_str,  # date_to
+            )
 
-        # Fetch daily data (also triggers meter discovery)
-        data = await hass.async_add_executor_job(
-            service_client.get_usage_data,
-            "D",  # mode
-            start_str,  # date_from
-            end_str,  # date_to
-        )
+            if not data:
+                raise HomeAssistantError(f"No data returned for {start_date} to {end_date}")
 
-        if not data:
-            raise HomeAssistantError(f"No data returned for {start_date} to {end_date}")
+            # Get meter number from client (populated by get_usage_data -> _discover_meter)
+            meter_number = client.meter_number
+            if not meter_number:
+                raise HomeAssistantError("Meter number not available")
 
-        # Get meter number from client (populated by get_usage_data -> _discover_meter)
-        meter_number = service_client.meter_number
-        if not meter_number:
-            raise HomeAssistantError("Meter number not available")
+            # Extract daily records
+            daily_records = data.get("objUsageGenerationResultSetTwo", [])
 
-        # Extract daily records
-        daily_records = data.get("objUsageGenerationResultSetTwo", [])
+            if not daily_records:
+                raise HomeAssistantError("No daily data available for date range")
 
-        if not daily_records:
-            raise HomeAssistantError("No daily data available for date range")
+            # Import into statistics
+            await async_import_daily_statistics(hass, meter_number, daily_records)
 
-        # Import into statistics
-        await async_import_daily_statistics(hass, meter_number, daily_records)
+            _LOGGER.info("Successfully imported daily data from %s to %s", start_date, end_date)
 
-        _LOGGER.info("Successfully imported daily data from %s to %s", start_date, end_date)
-
+    except MfaRequired as err:
+        raise HomeAssistantError(ERROR_MFA_REQUIRED) from err
     except (requests.Timeout, requests.ConnectionError) as err:
         raise HomeAssistantError(f"Network error communicating with ACWD portal: {err}") from err
     except ServiceValidationError, HomeAssistantError:
         raise
     except Exception as err:
         raise HomeAssistantError(f"Error importing daily data: {err}") from err
-    finally:
-        try:
-            await hass.async_add_executor_job(service_client.logout)
-        except Exception as logout_err:
-            _LOGGER.debug("Logout failed after daily import: %s", logout_err)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -265,6 +255,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     # Create ACWD client
     client = ACWDClient(entry.data[CONF_USERNAME], entry.data[CONF_PASSWORD])
+    client.restore_session(entry.data.get(CONF_SESSION_COOKIES))
 
     # Create update coordinator
     coordinator = ACWDDataUpdateCoordinator(hass, client, entry)
@@ -281,12 +272,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Unload a config entry.
-
-    Services stay registered: async_setup registers them once per HA run, and a reload does not call it again.
-    """
-    if unload_ok := await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
-        hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
+    """Unload a config entry; services stay registered because a reload does not re-run async_setup."""
+    unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    coordinator = hass.data.get(DOMAIN, {}).pop(entry.entry_id, None) if unload_ok else None
+    if coordinator:
+        async with coordinator.client_lock:
+            try:
+                await hass.async_add_executor_job(coordinator.client.logout)
+            except Exception as err:
+                _LOGGER.debug("Logout failed on unload: %s", err)
 
     return unload_ok
 
@@ -300,6 +294,7 @@ class ACWDDataUpdateCoordinator(DataUpdateCoordinator):
         self.entry = entry
         self._last_hourly_import_date = None
         self._first_update = True
+        self.client_lock = asyncio.Lock()
 
         super().__init__(
             hass,
@@ -308,32 +303,49 @@ class ACWDDataUpdateCoordinator(DataUpdateCoordinator):
             update_interval=UPDATE_INTERVAL,
         )
 
+    @asynccontextmanager
+    async def async_session(self) -> AsyncIterator[ACWDClient]:
+        """Yield the shared client under the lock, logging in only when the session is missing or expired."""
+        async with self.client_lock:
+            alive = self.client.logged_in and await _async_client_job(self.hass, self.client.session_valid)
+            if not alive and not await _async_client_job(self.hass, self.client.login):
+                raise UpdateFailed(ERROR_LOGIN_FAILED)
+            # Persist only a confirmed session, and keep it even if the work below fails.
+            try:
+                yield self.client
+            finally:
+                self._async_persist_session()
+
+    @callback
+    def _async_persist_session(self) -> None:
+        """Save the session cookies to the config entry when they changed."""
+        cookies = self.client.session_cookies
+        if cookies != self.entry.data.get(CONF_SESSION_COOKIES):
+            self.hass.config_entries.async_update_entry(self.entry, data={**self.entry.data, CONF_SESSION_COOKIES: cookies})
+
     async def _async_update_data(self) -> dict:
-        """Fetch data from ACWD.
+        """Fetch data from ACWD, reusing the shared portal session.
 
         Returns:
             dict: Usage data from ACWD portal
         """
         try:
-            # Login and fetch data
-            logged_in = await self.hass.async_add_executor_job(self.client.login)
+            async with self.async_session():
+                # Get billing cycle data (mode='B' for complete summary data)
+                data = await _async_client_job(self.hass, self.client.get_usage_data, "B")
 
-            if not logged_in:
-                raise UpdateFailed(ERROR_LOGIN_FAILED)
+                if not data:
+                    raise UpdateFailed("No data returned from ACWD portal")
 
-            # Get billing cycle data (mode='B' for complete summary data)
-            data = await self.hass.async_add_executor_job(self.client.get_usage_data, "B")
+                # Yesterday catch-up MUST run before today's import, otherwise today's baseline
+                # anchors against an incomplete yesterday, producing negative midnight buckets.
+                yesterday_sums = await self._import_yesterday_complete_data()
+                await self._import_today_hourly_data(yesterday_sums)
 
-            if not data:
-                raise UpdateFailed("No data returned from ACWD portal")
+                return data
 
-            # Yesterday catch-up MUST run before today's import — otherwise today's baseline
-            # anchors against an incomplete yesterday, producing negative midnight buckets.
-            yesterday_sums = await self._import_yesterday_complete_data()
-            await self._import_today_hourly_data(yesterday_sums)
-
-            return data
-
+        except MfaRequired as err:
+            raise ConfigEntryAuthFailed(ERROR_MFA_REQUIRED) from err
         except (requests.Timeout, requests.ConnectionError) as err:
             raise UpdateFailed(
                 f"Network error communicating with ACWD portal: {err}",
@@ -343,11 +355,6 @@ class ACWDDataUpdateCoordinator(DataUpdateCoordinator):
             raise
         except Exception as err:
             raise UpdateFailed(f"Error communicating with ACWD: {err}") from err
-        finally:
-            try:
-                await self.hass.async_add_executor_job(self.client.logout)
-            except Exception as logout_err:
-                _LOGGER.debug("Logout failed after coordinator update: %s", logout_err)
 
     async def _import_today_hourly_data(self, yesterday_sums: tuple[float, float | None] | None = None) -> None:
         """Automatically import today's hourly data into statistics.
@@ -369,7 +376,8 @@ class ACWDDataUpdateCoordinator(DataUpdateCoordinator):
             date_str = today.strftime(DATE_FORMAT_SLASH_MDY)
 
             # Fetch hourly data (already logged in)
-            data = await self.hass.async_add_executor_job(
+            data = await _async_client_job(
+                self.hass,
                 self.client.get_usage_data,
                 "H",  # mode
                 None,  # date_from
@@ -453,7 +461,8 @@ class ACWDDataUpdateCoordinator(DataUpdateCoordinator):
             date_str = yesterday.strftime(DATE_FORMAT_SLASH_MDY)
 
             # Fetch hourly data (already logged in)
-            data = await self.hass.async_add_executor_job(
+            data = await _async_client_job(
+                self.hass,
                 self.client.get_usage_data,
                 "H",  # mode
                 None,  # date_from

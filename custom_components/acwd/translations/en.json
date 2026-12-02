@@ -13,6 +13,7 @@
     "error": {
       "cannot_connect": "Failed to connect to ACWD portal",
       "invalid_auth": "Invalid username or password",
+      "mfa_required": "This ACWD account requires a verification code to sign in",
       "unknown": "Unexpected error occurred"
     },
     "abort": {

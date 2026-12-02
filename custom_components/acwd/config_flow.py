@@ -14,7 +14,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.data_entry_flow import FlowResult
 from homeassistant.exceptions import HomeAssistantError
 
-from .acwd_api import ACWDClient
+from .acwd_api import ACWDClient, MfaRequired
 from .const import CONF_RATE_PER_UNIT, DEFAULT_RATE_PER_UNIT, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
@@ -82,6 +82,8 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 errors["base"] = "cannot_connect"
             except InvalidAuth:
                 errors["base"] = "invalid_auth"
+            except MfaRequired:
+                errors["base"] = "mfa_required"
             except (
                 requests.Timeout,
                 requests.ConnectionError,

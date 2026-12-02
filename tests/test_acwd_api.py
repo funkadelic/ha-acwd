@@ -719,6 +719,20 @@ class TestGetUsageDataPaths:
 
         assert client._water_meter_number == "AMI_METER_123"
 
+    def test_empty_meter_number_is_rediscovered_on_next_fetch(self):
+        """An empty discovered meter number is a cache miss, so the next fetch asks again."""
+        client = _make_logged_in_client(meter_cached=False)
+        client._water_meter_number = ""
+
+        bind_resp = _bind_meter_response([{"IsAMI": True, "MeterType": "W", "MeterNumber": "AMI_METER_123"}])
+        with (
+            patch.object(client.session, "get", return_value=_usage_page_response()),
+            patch.object(client.session, "post", side_effect=_make_post_dispatcher(bind_resp, _load_water_usage_response())),
+        ):
+            client.get_usage_data(mode="B")
+
+        assert client._water_meter_number == "AMI_METER_123"
+
     def test_bind_multi_meter_no_ami_uses_first_meter(self):
         """get_usage_data() falls back to first meter when no AMI meter is found."""
         client = _make_logged_in_client(meter_cached=False)
@@ -969,12 +983,13 @@ class TestRefreshCsrfToken:
 
         assert client.csrf_token == "old_token"
 
-    def test_keeps_csrf_on_network_error(self):
-        """_refresh_csrf_token() leaves csrf_token unchanged on network error."""
+    @pytest.mark.parametrize("error", [requests.ConnectionError("fail"), requests.Timeout("slow")])
+    def test_csrf_refresh_network_error_propagates(self, error):
+        """_refresh_csrf_token() re-raises network errors and keeps the old token."""
         client = _make_logged_in_client()
         client.csrf_token = "old_token"
 
-        with patch.object(client.session, "get", side_effect=requests.ConnectionError("fail")):
+        with patch.object(client.session, "get", side_effect=error), pytest.raises(type(error)):
             client._refresh_csrf_token()
 
         assert client.csrf_token == "old_token"

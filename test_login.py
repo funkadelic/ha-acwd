@@ -12,6 +12,8 @@ Usage:
 
     # Interactive prompt (if no credentials provided)
     python test_login.py
+
+Accounts that require a verification code are prompted for the delivery channel and the code.
 """
 
 import importlib.util
@@ -49,8 +51,15 @@ sys.modules["acwd.acwd_api"] = _api_mod
 _api_spec.loader.exec_module(_api_mod)
 
 ACWDClient = _api_mod.ACWDClient
+MfaRequired = _api_mod.MfaRequired
+SessionExpired = _api_mod.SessionExpired
+MFA_CHANNEL_SMS = _const_mod.MFA_CHANNEL_SMS
+MFA_CHANNEL_EMAIL = _const_mod.MFA_CHANNEL_EMAIL
 DATE_FORMAT_SLASH_MDY = _const_mod.DATE_FORMAT_SLASH_MDY
 TIME_FORMAT_12HR = _const_mod.TIME_FORMAT_12HR
+
+# The portal locks the code step after repeated wrong codes.
+MAX_CODE_ATTEMPTS = 3
 
 
 def get_credentials():
@@ -79,65 +88,87 @@ def get_credentials():
     return username, password
 
 
-def test_fresh_client_instances(username, password):
-    """Test creating multiple fresh client instances (validates session management fix)."""
-    print("\n" + "=" * 60)
-    print("🧪 Test 1: Fresh Client Instances")
-    print("=" * 60)
+def choose_channel(challenge):
+    """Return the delivery channel for the code, or None when there is no usable choice."""
+    options = []
+    if challenge.masked_phone:
+        options.append((MFA_CHANNEL_SMS, "SMS"))
+    if challenge.masked_email:
+        options.append((MFA_CHANNEL_EMAIL, "email"))
 
-    for i in range(3):
-        print(f"  Creating client instance {i + 1}...")
-        client = ACWDClient(username, password)
+    if not options:
+        print("[FAIL] The portal offered no delivery channel for the code")
+        return None
+    if len(options) == 1:
+        channel, label = options[0]
+        print(f"The code will be sent by {label}")
+        return channel
 
-        if not client.login():
-            print(f"    [FAIL] Login failed on instance {i + 1}")
-            return False
+    answer = input(f"Send the code by [{MFA_CHANNEL_SMS}] SMS or [{MFA_CHANNEL_EMAIL}] email: ").strip()
+    for channel, _ in options:
+        if answer == str(channel):
+            return channel
+    print("[FAIL] That choice is not recognized")
+    return None
 
-        print("    [PASS] Login successful")
 
-        # Fetch data to verify session works
-        test_date = (datetime.now() - timedelta(days=2)).date()
-        data = client.get_usage_data("H", None, None, test_date.strftime(DATE_FORMAT_SLASH_MDY), "H")
-
-        if data:
-            records = data.get("objUsageGenerationResultSetTwo", [])
-            print(f"    [PASS] Fetched {len(records)} hourly records for {test_date}")
-
-            # Show all hourly data (raw values from API)
-            if records and i == 0:  # Only show details for first instance
-                print("\n    All hourly data:")
-                print("    Time         Gallons        ")
-                print("    ---------------------------")
-                for record in records:
-                    hourly_str = record.get("Hourly", "12:00 AM")
-                    usage_value = record.get("UsageValue", 0)
-                    print(f"    {hourly_str:<12} {usage_value:<15.2f}")
-                print()
+def prompt_for_code(client):
+    """Prompt up to MAX_CODE_ATTEMPTS times; True once the portal accepts a code."""
+    for attempt in range(1, MAX_CODE_ATTEMPTS + 1):
+        code = input(f"Enter the verification code (attempt {attempt} of {MAX_CODE_ATTEMPTS}): ").strip()
+        if not code:
+            print("No code entered")
+        elif client.verify_code(code):
+            return True
         else:
-            print("    [FAIL] Could not fetch data")
-            client.logout()
-            return False
-
-        client.logout()
-        print("    [PASS] Logout successful\n")
-
-    print("\n[PASS] All fresh client instances worked correctly")
-    return True
+            print("The code was rejected")
+    print(f"[FAIL] No valid code after {MAX_CODE_ATTEMPTS} attempts; stopping so the portal does not lock the account")
+    return False
 
 
-def test_reused_session(username, password):
+def login_client(username, password):
+    """Log in once, prompting for a verification code when needed. Returns the client or None."""
+    try:
+        return _login_client(username, password)
+    except _api_mod.requests.RequestException as err:
+        print(f"[FAIL] Network error during login: {type(err).__name__}")
+        return None
+
+
+def _login_client(username, password):
+    client = ACWDClient(username, password)
+    try:
+        ok = client.login()
+    except MfaRequired as challenge:
+        print("The portal requires a verification code")
+        try:
+            channel = choose_channel(challenge)
+            if channel is None:
+                return None
+            if not client.send_code(channel):
+                print("[FAIL] The code could not be sent")
+                return None
+            ok = prompt_for_code(client)
+            if not ok:
+                return None
+        except SessionExpired:
+            print("[FAIL] The portal ended the verification step (expired or too many attempts); run the script again")
+            return None
+        except EOFError:
+            print("[FAIL] No input is available for the verification code; run the script from a terminal")
+            return None
+    if not ok:
+        print("[FAIL] Login failed")
+        return None
+    print("[PASS] Login successful")
+    return client
+
+
+def test_reused_session(client):
     """Test reusing a single session for multiple API calls."""
     print("\n" + "=" * 60)
-    print("🧪 Test 2: Reused Session")
+    print("Test 1: Reused Session")
     print("=" * 60)
-
-    client = ACWDClient(username, password)
-
-    if not client.login():
-        print("[FAIL] Login failed")
-        return False
-
-    print("[PASS] Login successful\n")
 
     # Test fetching data for 3 different days using same session
     for i in range(3):
@@ -161,25 +192,17 @@ def test_reused_session(username, password):
                 print()
         else:
             print("    [FAIL] No data returned")
-            client.logout()
             return False
 
-    client.logout()
     print("\n[PASS] Reused session test succeeded")
     return True
 
 
-def test_hourly_data_conversion(username, password):
+def test_hourly_data_conversion(client):
     """Test and display how hourly data is converted for HA statistics."""
     print("\n" + "=" * 60)
-    print("🧪 Test 3: Hourly Data Conversion")
+    print("Test 2: Hourly Data Conversion")
     print("=" * 60)
-
-    client = ACWDClient(username, password)
-
-    if not client.login():
-        print("[FAIL] Login failed")
-        return False
 
     # Get data for 2 days ago (usually has complete 24-hour data)
     test_date = (datetime.now() - timedelta(days=2)).date()
@@ -189,14 +212,12 @@ def test_hourly_data_conversion(username, password):
 
     if not data:
         print("[FAIL] No data returned")
-        client.logout()
         return False
 
     hourly_data = data.get("objUsageGenerationResultSetTwo", [])
 
     if not hourly_data:
         print("[FAIL] No hourly records found")
-        client.logout()
         return False
 
     print(f"  [PASS] Retrieved {len(hourly_data)} hourly records\n")
@@ -231,12 +252,11 @@ def test_hourly_data_conversion(username, password):
     print(f"  Average per hour: {daily_total / len(hourly_data):,.2f} gallons")
     print("\n  This is stored in HA as statistic: acwd:<meter_number>_hourly_usage")
 
-    client.logout()
     print("\n[PASS] Hourly data conversion test succeeded")
     return True
 
 
-def test_cumulative_sum_across_days(username, password):
+def test_cumulative_sum_across_days(client):
     """Test cumulative sum calculation across day boundaries.
 
     This validates the fix for negative midnight values by:
@@ -245,14 +265,8 @@ def test_cumulative_sum_across_days(username, password):
     3. Verifying the midnight hour doesn't show negative values
     """
     print("\n" + "=" * 60)
-    print("🧪 Test 4: Cumulative Sum Across Days")
+    print("Test 3: Cumulative Sum Across Days")
     print("=" * 60)
-
-    client = ACWDClient(username, password)
-
-    if not client.login():
-        print("[FAIL] Login failed")
-        return False
 
     try:
         yesterday = (datetime.now() - timedelta(days=1)).date()
@@ -378,8 +392,6 @@ def test_cumulative_sum_across_days(username, password):
 
         traceback.print_exc()
         return False
-    finally:
-        client.logout()
 
 
 if __name__ == "__main__":
@@ -396,19 +408,22 @@ if __name__ == "__main__":
         print(f"\nError getting credentials: {e}")
         sys.exit(1)
 
+    client = login_client(username, password)
+    if client is None:
+        sys.exit(1)
+
     results = []
+    try:
+        # Test 1: Reused session (validates session persistence)
+        results.append(("Reused Session", test_reused_session(client)))
 
-    # Test 1: Fresh client instances (validates the fix for initial import)
-    results.append(("Fresh Client Instances", test_fresh_client_instances(username, password)))
+        # Test 2: Hourly data conversion (shows what gets inserted into HA)
+        results.append(("Hourly Data Conversion", test_hourly_data_conversion(client)))
 
-    # Test 2: Reused session (validates session persistence)
-    results.append(("Reused Session", test_reused_session(username, password)))
-
-    # Test 3: Hourly data conversion (shows what gets inserted into HA)
-    results.append(("Hourly Data Conversion", test_hourly_data_conversion(username, password)))
-
-    # Test 4: Cumulative sum across days (validates the fix for negative midnight values)
-    results.append(("Cumulative Sum Across Days", test_cumulative_sum_across_days(username, password)))
+        # Test 3: Cumulative sum across days (validates the fix for negative midnight values)
+        results.append(("Cumulative Sum Across Days", test_cumulative_sum_across_days(client)))
+    finally:
+        client.logout()
 
     # Summary
     print("\n" + "=" * 60)

@@ -6,6 +6,15 @@ DOMAIN = "acwd"
 # -- Configuration ---------------------------------------------------------
 CONF_ACCOUNT_NUMBER = "account_number"
 CONF_RATE_PER_UNIT = "rate_per_unit"
+CONF_SESSION_COOKIES = "session_cookies"
+
+# -- Portal Session --------------------------------------------------------
+# Cookie names the portal sets; add a name here if a live login shows another auth cookie.
+SESSION_COOKIE_NAMES = (
+    "ASP.NET_SessionId",
+    "ApplicationGatewayAffinity",
+    "ApplicationGatewayAffinityCORS",
+)
 
 # -- Default Values --------------------------------------------------------
 DEFAULT_NAME = "ACWD Water"
@@ -28,6 +37,16 @@ TIME_FORMAT_12HR = "%I:%M %p"
 KEY_D = "d"
 KEY_STATUS = "STATUS"
 KEY_MESSAGE = "Message"
+KEY_TABLE = "Table"
+KEY_MASKED_PHONE = "MaskedPhone"
+KEY_MASKED_EMAIL = "MaskedEmail"
+KEY_DT_RESPONSE = "dtResponse"
+KEY_DT_STATUS = "Status"
+
+# -- MFA -------------------------------------------------------------------
+# The portal's authenticationType values for the verification channel.
+MFA_CHANNEL_SMS = 1
+MFA_CHANNEL_EMAIL = 2
 
 # -- Logging Messages ------------------------------------------------------
 LOG_NETWORK_ERROR = "Network error reaching %s: %s"

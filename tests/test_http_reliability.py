@@ -18,6 +18,7 @@ from tests.helpers import make_logged_in_client as _make_logged_in_client
 from tests.helpers import make_mock_coordinator as _make_mock_coordinator
 from tests.helpers import make_mock_entry as _make_mock_entry
 from tests.helpers import make_mock_hass as _make_mock_hass
+from tests.test_init import _make_stub_coordinator
 
 # ---------------------------------------------------------------------------
 # Shared helpers
@@ -92,16 +93,6 @@ def _setup_service_handler_mocks():
     coordinator = _make_mock_coordinator(entry)
     hass.data[DOMAIN] = {entry.entry_id: coordinator}
     return hass, entry, coordinator
-
-
-def _make_failing_client_patch(error):
-    """Return a patch context manager for ACWDClient that fails on login."""
-    mock_client = MagicMock()
-    mock_client.login.side_effect = error
-    mock_client.logout.return_value = None
-
-    patcher = patch("custom_components.acwd.ACWDClient", return_value=mock_client)
-    return patcher
 
 
 # ---------------------------------------------------------------------------
@@ -283,8 +274,8 @@ class TestLoadWaterUsageTimeoutPropagation:
             client.get_usage_data(mode="B")
 
 
-class TestCsrfRefreshTimeoutNonFatal:
-    """Test 5b: usage_page_url CSRF GET timeout logs warning and does NOT raise."""
+class TestCsrfRefreshTimeoutPropagates:
+    """Test 5b: usage_page_url CSRF GET timeout logs a warning and re-raises."""
 
     @pytest.mark.parametrize(
         "error",
@@ -294,18 +285,18 @@ class TestCsrfRefreshTimeoutNonFatal:
         ],
         ids=["timeout", "connection_error"],
     )
-    def test_csrf_refresh_does_not_raise(self, error):
-        """Test 5b: Network error on CSRF refresh GET does not raise — get_usage_data() continues."""
+    def test_csrf_refresh_network_error_propagates(self, error):
+        """Test 5b: Network error on CSRF refresh GET propagates and no usage POST is made."""
         client = _make_logged_in_client(meter_cached=True)
 
         with (
             patch.object(client.session, "get", side_effect=_raising(error)),
             patch.object(client.session, "post", side_effect=_returning(_mock_usage_json())) as mock_post,
+            pytest.raises(type(error)),
         ):
-            result = client.get_usage_data(mode="B")
+            client.get_usage_data(mode="B")
 
-        mock_post.assert_called_once()
-        assert result == {"objUsageGenerationResultSetTwo": []}
+        mock_post.assert_not_called()
 
     @pytest.mark.parametrize(
         "error",
@@ -325,6 +316,7 @@ class TestCsrfRefreshTimeoutNonFatal:
             caplog.at_level(logging.WARNING),
             patch.object(client.session, "get", side_effect=_raising(error)),
             patch.object(client.session, "post", side_effect=_returning(_mock_usage_json())),
+            pytest.raises(type(error)),
         ):
             client.get_usage_data(mode="B")
 
@@ -344,16 +336,6 @@ class TestCsrfRefreshTimeoutNonFatal:
 class TestCoordinatorNetworkErrors:
     """Test 6 & 9: _async_update_data() raises UpdateFailed on network errors."""
 
-    def _make_coordinator_stub(self, hass, client):
-        """Build a minimal namespace that satisfies _async_update_data's self requirements."""
-        import types
-
-        from custom_components.acwd import ACWDDataUpdateCoordinator
-
-        stub = types.SimpleNamespace(hass=hass, client=client)
-        stub._async_update_data = lambda: ACWDDataUpdateCoordinator._async_update_data(stub)
-        return stub
-
     @pytest.mark.parametrize(
         "error",
         [
@@ -366,11 +348,11 @@ class TestCoordinatorNetworkErrors:
         """_async_update_data() raises UpdateFailed on network errors."""
         from homeassistant.helpers.update_coordinator import UpdateFailed
 
-        hass = _make_mock_hass()
         mock_client = MagicMock()
+        mock_client.logged_in = False
         mock_client.login.side_effect = error
 
-        stub = self._make_coordinator_stub(hass, mock_client)
+        stub = _make_stub_coordinator(mock_client)
 
         with pytest.raises(UpdateFailed) as exc_info:
             await stub._async_update_data()
@@ -416,7 +398,8 @@ class TestServiceHandlerNetworkErrors:
 
         import custom_components.acwd as acwd_module
 
-        hass, _, _ = _setup_service_handler_mocks()
+        hass, _, coordinator = _setup_service_handler_mocks()
+        coordinator.client.get_usage_data.side_effect = error
 
         call = MagicMock()
         call.hass = hass
@@ -424,7 +407,7 @@ class TestServiceHandlerNetworkErrors:
 
         handler = getattr(acwd_module, handler_name)
 
-        with _make_failing_client_patch(error), pytest.raises(HomeAssistantError) as exc_info:
+        with pytest.raises(HomeAssistantError) as exc_info:
             await handler(call)
 
         assert str(exc_info.value).startswith("Network error communicating with ACWD portal")

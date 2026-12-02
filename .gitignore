@@ -25,6 +25,9 @@ Thumbs.db
 *.credentials
 run_tests_local.bat
 
+# Browser HAR captures hold cookies and contact details
+*.har
+
 # Env files (keep .env.example checked in)
 .env.*
 !.env.example

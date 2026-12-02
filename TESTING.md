@@ -61,17 +61,21 @@ Simply run the script and enter credentials when prompted:
 python test_login.py
 ```
 
+### Accounts that require a verification code
+
+If the portal asks for a one-time code, the script asks whether to send it by SMS or email (it does not ask when only one is offered), sends the code, and asks you to enter it. You get three tries, then the script stops so the portal does not lock the account. The script logs in once per run, so every run asks for a new code. Run it from a terminal: if standard input is closed (EOF), it stops instead of waiting for a code.
+
 ## What the Tests Do
 
-The test suite performs four comprehensive tests:
+The test suite performs three tests:
 
-1. **Fresh Client Instances** - Creates multiple independent client instances, each with their own login session. This validates the fix for CSRF token errors during initial history import.
+1. **Reused Session** - Tests fetching data from multiple days using a single session. This validates that the session management works correctly for the coordinator's continuous polling.
 
-2. **Reused Session** - Tests fetching data from multiple days using a single session. This validates that the session management works correctly for the coordinator's continuous polling.
+2. **Hourly Data Conversion** - Shows the actual hourly water usage data as it would be imported into Home Assistant's statistics database. Displays usage by hour, cumulative totals, and daily summaries.
 
-3. **Hourly Data Conversion** - Shows the actual hourly water usage data as it would be imported into Home Assistant's statistics database. Displays usage by hour, cumulative totals, and daily summaries.
+3. **Cumulative Sum Across Days** - Validates that cumulative sums are correctly calculated across day boundaries, preventing negative values at midnight. This test ensures yesterday's final sum is properly used as the baseline for today's first hour.
 
-4. **Cumulative Sum Across Days** - Validates that cumulative sums are correctly calculated across day boundaries, preventing negative values at midnight. This test ensures yesterday's final sum is properly used as the baseline for today's first hour.
+The script logs in once and all tests share that session.
 
 All tests must pass for the integration to work correctly.
 
@@ -82,31 +86,11 @@ All tests must pass for the integration to work correctly.
 ACWD API Login Test Suite
 ============================================================
 Using credentials from environment variables
-
-============================================================
-🧪 Test 1: Fresh Client Instances
-============================================================
-  Creating client instance 1...
-    [PASS] Login successful
-    [PASS] Fetched 24 hourly records for 2025-12-03
-    [PASS] Logout successful
-
-  Creating client instance 2...
-    [PASS] Login successful
-    [PASS] Fetched 24 hourly records for 2025-12-03
-    [PASS] Logout successful
-
-  Creating client instance 3...
-    [PASS] Login successful
-    [PASS] Fetched 24 hourly records for 2025-12-03
-    [PASS] Logout successful
-
-[PASS] All fresh client instances worked correctly
-
-============================================================
-🧪 Test 2: Reused Session
-============================================================
 [PASS] Login successful
+
+============================================================
+Test 1: Reused Session
+============================================================
 
   Fetching data for 2025-12-03...
     [PASS] Retrieved 24 hourly records
@@ -118,7 +102,7 @@ Using credentials from environment variables
 [PASS] Reused session test succeeded
 
 ============================================================
-🧪 Test 3: Hourly Data Conversion
+Test 2: Hourly Data Conversion
 ============================================================
 Fetching hourly data for: 2025-12-09
 
@@ -140,7 +124,7 @@ Hourly Usage Breakdown (as stored in Home Assistant):
 [PASS] Hourly data conversion test succeeded
 
 ============================================================
-🤖 Test 4: Cumulative Sum Across Days
+Test 3: Cumulative Sum Across Days
 ============================================================
 
 1. Fetching YESTERDAY (2025-12-09) data...
@@ -170,7 +154,6 @@ Hourly Usage Breakdown (as stored in Home Assistant):
 ============================================================
 Test Summary:
 ============================================================
-✅ [PASS]: Fresh Client Instances
 ✅ [PASS]: Reused Session
 ✅ [PASS]: Hourly Data Conversion
 ✅ [PASS]: Cumulative Sum Across Days

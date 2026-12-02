@@ -7,14 +7,20 @@ Exception handling patterns:
   IndexError); raises on network errors (Timeout, ConnectionError) and HTTP errors
   (HTTPError via raise_for_status). Callers use the bool return for auth flow;
   network/HTTP exceptions propagate for infrastructure-level failure handling.
+  login() raises MfaRequired when the portal answers with the one-time-code challenge.
 - get_usage_data(): returns None on parse or data failures; raises RuntimeError if
   called before login(); raises on network errors from LoadWaterUsage. Callers check
   None for graceful degradation.
 - logout(): closes the session and clears all sensitive state. ACWD uses session
   cookies so session.close() is sufficient; no server-side logout endpoint is needed.
+- restore_session(), session_cookies, session_valid(): resume a session from whitelisted
+  cookies; network errors propagate and no cookie value is logged.
+- send_code(), verify_code(): finish a challenged login on the client that raised MfaRequired.
+  verify_code() returns False only for a wrong code; SessionExpired means restart from login().
 """
 
 import logging
+from urllib.parse import urlparse
 
 import requests
 from bs4 import BeautifulSoup
@@ -23,9 +29,17 @@ from .const import (
     DATE_FORMAT_LONG,
     HTTP_TIMEOUT,
     KEY_D,
+    KEY_DT_RESPONSE,
+    KEY_DT_STATUS,
+    KEY_MASKED_EMAIL,
+    KEY_MASKED_PHONE,
     KEY_MESSAGE,
     KEY_STATUS,
+    KEY_TABLE,
     LOG_NETWORK_ERROR,
+    MFA_CHANNEL_EMAIL,
+    MFA_CHANNEL_SMS,
+    SESSION_COOKIE_NAMES,
 )
 from .helpers import parse_api_response, parse_date_mdy
 
@@ -44,6 +58,27 @@ VALUE_XML_HTTP_REQUEST = "XMLHttpRequest"
 # Parser constants
 PARSER_HTML = "html.parser"
 FIELD_CSRF_TOKEN = "hdnCSRFToken"  # form field name, not a secret
+FIELD_LOGIN_PASSWORD = "txtpwd"  # password input on the portal login page
+PAGE_USAGE = "usages.aspx?type=WU"
+PAGE_AUTHENTICATION = "Authentication.aspx"
+VALUE_SESSION_EXPIRED = "SessionExpired"
+VALUE_VERIFY_LOCKOUT = "exceeded the number of verification attempts"
+
+
+class MfaRequired(Exception):
+    """The portal wants a one-time code before it will finish the login."""
+
+    def __init__(self, masked_phone=None, masked_email=None):
+        super().__init__("verification code required")
+        self.masked_phone = masked_phone
+        self.masked_email = masked_email
+
+
+class SessionExpired(Exception):
+    """The pending challenge or session is gone; restart from login()."""
+
+    def __init__(self):
+        super().__init__("portal session expired")
 
 
 class ACWDClient:
@@ -58,6 +93,7 @@ class ACWDClient:
         self.user_info = {}
         self.csrf_token = None
         self._water_meter_number = None
+        self._mfa_channel = None
 
     def _get_hidden_fields(self, soup):
         """Extract all hidden form fields from the login page.
@@ -109,10 +145,22 @@ class ACWDClient:
         except (requests.Timeout, requests.ConnectionError) as e:
             _LOGGER.warning(LOG_NETWORK_ERROR, dashboard_url, e)
 
+    @staticmethod
+    def _raise_if_challenge(login_data):
+        """Raise MfaRequired when login_data is the one-time-code challenge table."""
+        if not isinstance(login_data, dict):
+            return
+        table = login_data.get(KEY_TABLE)
+        if not (isinstance(table, list) and table and isinstance(table[0], dict)):
+            return
+        row = table[0]
+        if KEY_MASKED_PHONE in row or KEY_MASKED_EMAIL in row:
+            raise MfaRequired(row.get(KEY_MASKED_PHONE), row.get(KEY_MASKED_EMAIL))
+
     def _parse_validate_response(self, validate_response):
         """Parse the validateLogin HTTP response and apply login logic.
 
-        Calls validate_response.json() — non-ValueError exceptions (e.g.
+        Calls validate_response.json(); non-ValueError exceptions (e.g.
         RuntimeError) propagate to the caller. On success, stores user_info
         and calls _navigate_to_dashboard; returns True. Returns False for any
         auth or parse failure.
@@ -146,15 +194,18 @@ class ACWDClient:
                 _LOGGER.error("Login failed: %s", error_info.get(KEY_MESSAGE, "Unknown error"))
                 return False
 
+            self._raise_if_challenge(login_data)
+
             # Handle success response format (array with STATUS)
             if not (isinstance(login_data, list) and len(login_data) > 0):
-                _LOGGER.error("Unexpected login response: %s", login_data)
+                _LOGGER.error("Unexpected login response type: %s", type(login_data).__name__)
                 return False
 
             main_table = login_data[0]
 
             if KEY_STATUS not in main_table:
-                _LOGGER.error("Unexpected response structure: %s", main_table)
+                keys = sorted(main_table) if isinstance(main_table, dict) else type(main_table).__name__
+                _LOGGER.error("Unexpected login response row, keys: %s", keys)
                 return False
 
             status = str(main_table[KEY_STATUS])  # Convert to string for comparison
@@ -169,19 +220,22 @@ class ACWDClient:
                 self._navigate_to_dashboard(main_table)
                 return True
 
-            _LOGGER.error("Unexpected response structure: %s", main_table)
+            _LOGGER.error("Unexpected login response row, keys: %s", sorted(main_table))
             return False
 
-        except ValueError:
-            _LOGGER.exception("Failed to parse login response JSON")
+        except ValueError as err:
+            _LOGGER.error("Failed to parse login response JSON: %s", type(err).__name__)
             return False
         except KeyError, TypeError, IndexError:
             _LOGGER.exception("Error processing validateLogin response")
-            _LOGGER.debug("Response text: %s", validate_response.text[:200])
             return False
 
     def login(self):
         """Login to the ACWD portal"""
+        # Cookies stay: hourly re-login over the same jar is the long-proven path.
+        self.logged_in = False
+        self.user_info = {}
+        self._mfa_channel = None
         _LOGGER.info("Fetching login page...")
 
         # Step 1: Get the login page to establish session and extract tokens
@@ -383,7 +437,7 @@ class ACWDClient:
         meter_details = self._parse_meter_response(bind_result)
 
         if meter_details is None:
-            # Parse/validation failed — leave existing meter number unchanged
+            # Parse/validation failed: leave existing meter number unchanged
             return
 
         if not meter_details:
@@ -393,18 +447,14 @@ class ACWDClient:
 
         self._water_meter_number = self._select_meter(meter_details)
 
-    def _refresh_csrf_token(self):
-        """Fetch the usage page and update self.csrf_token if a fresh token is found.
-
-        Non-fatal: logs warnings on network errors and continues silently
-        if no token is found.
-        """
-        usage_page_url = f"{self.base_url}usages.aspx?type=WU"
+    def _refresh_csrf_token(self, page=PAGE_USAGE):
+        """Update self.csrf_token from a portal page when it carries one; network errors propagate."""
+        page_url = f"{self.base_url}{page}"
         try:
-            page_response = self.session.get(usage_page_url, timeout=HTTP_TIMEOUT)
+            page_response = self.session.get(page_url, timeout=HTTP_TIMEOUT)
         except (requests.Timeout, requests.ConnectionError) as e:
-            _LOGGER.warning(LOG_NETWORK_ERROR, usage_page_url, e)
-            return
+            _LOGGER.warning(LOG_NETWORK_ERROR, page_url, e)
+            raise
 
         if page_response.status_code != 200:
             return
@@ -415,7 +465,112 @@ class ACWDClient:
             fresh_csrf = csrf_input.get("value", "")
             if fresh_csrf:
                 self.csrf_token = fresh_csrf
-                _LOGGER.info("Got fresh CSRF token from usage page")
+                _LOGGER.info("Got fresh CSRF token from %s", page)
+
+    def _post_authentication(self, method, body):
+        """POST a WebMethod on Authentication.aspx; None on a non-200 status.
+
+        Raises SessionExpired when the portal says the challenge is gone; network errors propagate.
+        """
+        url = f"{self.base_url}{PAGE_AUTHENTICATION}/{method}"
+        try:
+            response = self.session.post(
+                url,
+                json=body,
+                headers={
+                    HEADER_CONTENT_TYPE: CONTENT_TYPE_JSON,
+                    HEADER_REFERER: f"{self.base_url}{PAGE_AUTHENTICATION}",
+                    HEADER_X_REQUESTED_WITH: VALUE_XML_HTTP_REQUEST,
+                    "User-Agent": USER_AGENT,
+                    "CSRFToken": self.csrf_token,
+                },
+                timeout=HTTP_TIMEOUT,
+            )
+        except (requests.Timeout, requests.ConnectionError) as e:
+            _LOGGER.warning(LOG_NETWORK_ERROR, url, e)
+            raise
+
+        if response.status_code != 200:
+            _LOGGER.error("%s failed with status code: %s", method, response.status_code)
+            return None
+
+        try:
+            result = response.json()
+        except ValueError:
+            return response
+        if isinstance(result, dict) and result.get(KEY_D) == VALUE_SESSION_EXPIRED:
+            raise SessionExpired
+        return response
+
+    def send_code(self, channel):
+        """Ask the portal to send a one-time code over MFA_CHANNEL_SMS or MFA_CHANNEL_EMAIL.
+
+        Returns True when the portal reports the code was sent. Never called by login().
+        """
+        if channel not in (MFA_CHANNEL_SMS, MFA_CHANNEL_EMAIL):
+            raise ValueError("unsupported verification channel")
+        self._refresh_csrf_token(PAGE_AUTHENTICATION)
+        self._mfa_channel = channel
+        response = self._post_authentication(
+            "CreateTwoFactorAuthenticationToken", {"authenticationType": channel, "isEdgeBrowser": False}
+        )
+        if response is None:
+            return False
+        try:
+            data = parse_api_response(response.json(), endpoint="CreateTwoFactorAuthenticationToken")
+            status = data[KEY_DT_RESPONSE][0][KEY_DT_STATUS]
+        except (ValueError, KeyError, IndexError, TypeError) as err:
+            _LOGGER.error("Unexpected send code response: %s", type(err).__name__)
+            return False
+        _LOGGER.info("Send code status: %s", status)
+        return str(status) == "1"
+
+    @staticmethod
+    def _verify_failure_message(data):
+        """The Message of a dtResponse failure row, or None when the row is missing or malformed."""
+        rows = data[KEY_DT_RESPONSE]
+        row = rows[0] if isinstance(rows, list) and rows and isinstance(rows[0], dict) else {}
+        message = row.get(KEY_MESSAGE)
+        return str(message) if message else None
+
+    def verify_code(self, code):
+        """Submit the one-time code: True once logged in, False for a wrong code (retry on this instance).
+
+        Raises SessionExpired when the step is locked, lapsed or unreadable; restart from login().
+        """
+        if self._mfa_channel is None:
+            raise RuntimeError("Call send_code() before verify_code().")
+        code = str(code).strip()
+        if not code:
+            raise ValueError("verification code is empty")
+        self._refresh_csrf_token(PAGE_AUTHENTICATION)
+        response = self._post_authentication(
+            "VerifyTwoFactorAuthenticationTokenAsync",
+            {"token": code, "authenticationType": self._mfa_channel, "isEdgeBrowser": False},
+        )
+        if response is None:
+            raise SessionExpired
+        try:
+            data = parse_api_response(response.json(), endpoint="VerifyTwoFactorAuthenticationTokenAsync")
+        except ValueError as err:
+            # A lapsed challenge redirects to the login page, which is not JSON.
+            _LOGGER.error("Unexpected verify code response: %s", type(err).__name__)
+            raise SessionExpired from None
+        if isinstance(data, dict) and KEY_DT_RESPONSE in data:
+            message = self._verify_failure_message(data)
+            if message is None:
+                _LOGGER.error("Unrecognized verify code failure response")
+                raise SessionExpired
+            if VALUE_VERIFY_LOCKOUT in message:
+                _LOGGER.warning("Verification locked after too many attempts")
+                raise SessionExpired
+            _LOGGER.warning("Verification code rejected")
+            return False
+        if not self._parse_validate_response(response):
+            raise SessionExpired
+        self.logged_in = True
+        self._mfa_channel = None
+        return True
 
     @staticmethod
     def _format_api_date(str_date):
@@ -486,8 +641,8 @@ class ACWDClient:
         if self.csrf_token:
             headers["csrftoken"] = self.csrf_token
 
-        # Discover meter number if not cached
-        if self._water_meter_number is None:
+        # Discover meter number if not cached; an empty result is retried on the next fetch
+        if not self._water_meter_number:
             self._discover_meter(headers)
 
         # Use cached meter number
@@ -527,6 +682,43 @@ class ACWDClient:
         except ValueError as e:
             _LOGGER.exception("Error parsing usage data: %s", e)
             return None
+
+    @property
+    def _portal_host(self):
+        return urlparse(self.base_url).hostname
+
+    def restore_session(self, cookies):
+        """Seed saved session cookies; session_valid() confirms them before use."""
+        cookies = {name: value for name, value in (cookies or {}).items() if name in SESSION_COOKIE_NAMES}
+        for name, value in cookies.items():
+            # An explicit domain avoids a clash with the server's host-scoped cookie.
+            self.session.cookies.set(name, value, domain=self._portal_host, path="/", secure=True)
+        self.logged_in = bool(cookies)
+
+    @property
+    def session_cookies(self):
+        """Whitelisted session cookies (name to value), never the whole jar."""
+        jar = self.session.cookies.get_dict(domain=self._portal_host)
+        return {name: value for name, value in jar.items() if name in SESSION_COOKIE_NAMES}
+
+    def session_valid(self):
+        """True if the portal still serves the usage page rather than the login page; network errors propagate."""
+        url = f"{self.base_url}{PAGE_USAGE}"
+        try:
+            response = self.session.get(url, timeout=HTTP_TIMEOUT, allow_redirects=False)
+        except (requests.Timeout, requests.ConnectionError) as e:
+            _LOGGER.warning(LOG_NETWORK_ERROR, url, e)
+            raise
+        if response.status_code == 200:
+            if BeautifulSoup(response.text, PARSER_HTML).find("input", {"id": FIELD_LOGIN_PASSWORD}):
+                _LOGGER.info("Session probe returned the login page; session expired")
+                return False
+            return True
+        if 300 <= response.status_code < 400:
+            _LOGGER.info("Session probe redirected (status %s); session expired", response.status_code)
+            return False
+        response.raise_for_status()
+        return False
 
     def logout(self):
         """Logout from the portal"""
