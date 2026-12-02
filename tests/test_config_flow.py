@@ -257,5 +257,5 @@ def test_mfa_required_string_in_both_translation_files():
     base = Path(__file__).parent.parent / "custom_components" / "acwd"
     names = ("strings.json", "translations/en.json")
     texts = [json.loads((base / n).read_text())["config"]["error"]["mfa_required"] for n in names]
-    assert texts[0]
+    assert isinstance(texts[0], str) and texts[0]
     assert texts[0] == texts[1]
