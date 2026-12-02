@@ -201,7 +201,8 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             try:
                 verified, error = await self._async_verify(user_input[CONF_CODE].strip())
-            except SessionExpired:
+            except SessionExpired, MfaRequired:
+                # A fresh challenge on verify means this one is spent; start over.
                 return self._async_show_start("code_expired")
             if verified:
                 return await self._async_finish()

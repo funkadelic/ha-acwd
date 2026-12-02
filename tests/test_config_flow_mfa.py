@@ -174,11 +174,18 @@ async def test_setup_empty_code_is_rejected_without_portal_call(hass):
     client.verify_code.assert_not_called()
 
 
-@pytest.mark.parametrize("raiser", ["send_code", "verify_code"])
-async def test_setup_expired_restarts_with_new_client(hass, raiser):
-    """An expired challenge returns to the user step and the next submit uses a new client."""
+@pytest.mark.parametrize(
+    ("raiser", "exc"),
+    [
+        ("send_code", SessionExpired()),
+        ("verify_code", SessionExpired()),
+        ("verify_code", MfaRequired(PHONE, None)),
+    ],
+)
+async def test_setup_expired_restarts_with_new_client(hass, raiser, exc):
+    """An expired or re-challenged verification returns to the user step and the next submit uses a new client."""
     first = _fake_client(login=MagicMock(side_effect=MfaRequired(PHONE, None)))
-    getattr(first, raiser).side_effect = SessionExpired()
+    getattr(first, raiser).side_effect = exc
     second = _fake_client()
     with patch(CLIENT_PATH, side_effect=[first, second]) as client_cls:
         result = await _submit(hass, await _start(hass), USER_INPUT)
