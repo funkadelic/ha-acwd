@@ -114,6 +114,20 @@ def choose_channel(challenge):
     return None
 
 
+def prompt_for_code(client):
+    """Prompt up to MAX_CODE_ATTEMPTS times; True once the portal accepts a code."""
+    for attempt in range(1, MAX_CODE_ATTEMPTS + 1):
+        code = input(f"Enter the verification code (attempt {attempt} of {MAX_CODE_ATTEMPTS}): ").strip()
+        if not code:
+            print("No code entered")
+        elif client.verify_code(code):
+            return True
+        else:
+            print("The code was rejected")
+    print(f"[FAIL] No valid code after {MAX_CODE_ATTEMPTS} attempts; stopping so the portal does not lock the account")
+    return False
+
+
 def login_client(username, password):
     """Log in once, prompting for a verification code when needed. Returns the client or None."""
     client = ACWDClient(username, password)
@@ -121,11 +135,22 @@ def login_client(username, password):
         ok = client.login()
     except MfaRequired as challenge:
         print("The portal requires a verification code")
-        channel = choose_channel(challenge)
-        if channel is None:
+        try:
+            channel = choose_channel(challenge)
+            if channel is None:
+                return None
+            if not client.send_code(channel):
+                print("[FAIL] The code could not be sent")
+                return None
+            ok = prompt_for_code(client)
+            if not ok:
+                return None
+        except SessionExpired:
+            print("[FAIL] The portal challenge expired; run the script again")
             return None
-        client.send_code(channel)
-        ok = client.verify_code(input("Enter the verification code: "))
+        except EOFError:
+            print("[FAIL] No input is available for the verification code; run the script from a terminal")
+            return None
     if not ok:
         print("[FAIL] Login failed")
         return None
