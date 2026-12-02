@@ -6,6 +6,15 @@ DOMAIN = "acwd"
 # -- Configuration ---------------------------------------------------------
 CONF_ACCOUNT_NUMBER = "account_number"
 CONF_RATE_PER_UNIT = "rate_per_unit"
+CONF_SESSION_COOKIES = "session_cookies"
+
+# -- Portal Session --------------------------------------------------------
+# Cookie names the portal sets; add a name here if a live login shows another auth cookie.
+SESSION_COOKIE_NAMES = (
+    "ASP.NET_SessionId",
+    "ApplicationGatewayAffinity",
+    "ApplicationGatewayAffinityCORS",
+)
 
 # -- Default Values --------------------------------------------------------
 DEFAULT_NAME = "ACWD Water"

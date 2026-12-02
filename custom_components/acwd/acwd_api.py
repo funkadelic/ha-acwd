@@ -13,9 +13,13 @@ Exception handling patterns:
   None for graceful degradation.
 - logout(): closes the session and clears all sensitive state. ACWD uses session
   cookies so session.close() is sufficient; no server-side logout endpoint is needed.
+- restore_session(), session_cookies, session_valid(): resume a session from whitelisted
+  cookies. session_valid() lets network errors propagate (never reads as expired) and
+  no cookie value is ever logged.
 """
 
 import logging
+from urllib.parse import urlparse
 
 import requests
 from bs4 import BeautifulSoup
@@ -30,6 +34,7 @@ from .const import (
     KEY_STATUS,
     KEY_TABLE,
     LOG_NETWORK_ERROR,
+    SESSION_COOKIE_NAMES,
 )
 from .helpers import parse_api_response, parse_date_mdy
 
@@ -48,6 +53,7 @@ VALUE_XML_HTTP_REQUEST = "XMLHttpRequest"
 # Parser constants
 PARSER_HTML = "html.parser"
 FIELD_CSRF_TOKEN = "hdnCSRFToken"  # form field name, not a secret
+PAGE_USAGE = "usages.aspx?type=WU"
 
 
 class MfaRequired(Exception):
@@ -426,7 +432,7 @@ class ACWDClient:
         Non-fatal: logs warnings on network errors and continues silently
         if no token is found.
         """
-        usage_page_url = f"{self.base_url}usages.aspx?type=WU"
+        usage_page_url = f"{self.base_url}{PAGE_USAGE}"
         try:
             page_response = self.session.get(usage_page_url, timeout=HTTP_TIMEOUT)
         except (requests.Timeout, requests.ConnectionError) as e:
@@ -554,6 +560,43 @@ class ACWDClient:
         except ValueError as e:
             _LOGGER.exception("Error parsing usage data: %s", e)
             return None
+
+    @property
+    def _portal_host(self):
+        return urlparse(self.base_url).hostname
+
+    def restore_session(self, cookies):
+        """Seed saved session cookies; session_valid() confirms them before use."""
+        for name, value in (cookies or {}).items():
+            # An explicit domain avoids a clash with the server's host-scoped cookie.
+            self.session.cookies.set(name, value, domain=self._portal_host, path="/", secure=True)
+        self.logged_in = bool(cookies)
+
+    @property
+    def session_cookies(self):
+        """Whitelisted session cookies (name to value), never the whole jar."""
+        jar = self.session.cookies.get_dict(domain=self._portal_host)
+        return {name: value for name, value in jar.items() if name in SESSION_COOKIE_NAMES}
+
+    def session_valid(self):
+        """Return True if the portal still treats the session as logged in.
+
+        Redirects are not followed: the logged-out redirect lands on a login page
+        that would look like success. Network errors propagate.
+        """
+        url = f"{self.base_url}{PAGE_USAGE}"
+        try:
+            response = self.session.get(url, timeout=HTTP_TIMEOUT, allow_redirects=False)
+        except (requests.Timeout, requests.ConnectionError) as e:
+            _LOGGER.warning(LOG_NETWORK_ERROR, url, e)
+            raise
+        if response.status_code == 200:
+            return True
+        if 300 <= response.status_code < 400:
+            _LOGGER.info("Session probe redirected (status %s); session expired", response.status_code)
+            return False
+        response.raise_for_status()
+        return False
 
     def logout(self):
         """Logout from the portal"""

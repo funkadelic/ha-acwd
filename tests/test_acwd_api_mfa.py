@@ -7,7 +7,15 @@ import pytest
 
 from custom_components.acwd.acwd_api import MfaRequired
 from tests.helpers import make_client as _make_client
-from tests.test_acwd_api import _login_page_response, _update_state_response, _validate_login_response
+from tests.helpers import make_logged_in_client as _make_logged_in_client
+from tests.test_acwd_api import (
+    _bind_meter_response,
+    _load_water_usage_response,
+    _login_page_response,
+    _update_state_response,
+    _usage_page_response,
+    _validate_login_response,
+)
 
 PHONE = "XXXXXX9876"
 EMAIL = "t*****9@example.com"
@@ -75,3 +83,45 @@ class TestChallengeDetection:
         assert str(err) == "verification code required"
         assert PHONE not in repr(err)
         assert EMAIL not in repr(err)
+
+
+BILLING = {"objUsageGenerationResultSetTwo": [{"UsageValue": "1"}]}
+
+
+def _answer_by_url(sent):
+    """Return a session.send stand-in that records requests and answers by URL."""
+
+    def _send(prepared, **kwargs):
+        sent.append((prepared, kwargs))
+        if "BindMultiMeter" in prepared.url:
+            return _bind_meter_response([{"MeterNumber": "230057301", "IsAMI": True, "MeterType": "W"}])
+        if "LoadWaterUsage" in prepared.url:
+            return _load_water_usage_response(BILLING)
+        return _usage_page_response()
+
+    return _send
+
+
+class TestSessionResume:
+    def test_session_resume_end_to_end(self):
+        a = _make_logged_in_client()
+        a.session.cookies.set("ASP.NET_SessionId", "abc", domain="portal.acwd.org", path="/")
+        a.session.cookies.set("Tracking", "zzz", domain="portal.acwd.org", path="/")
+        assert a.session_cookies == {"ASP.NET_SessionId": "abc"}
+
+        b = _make_client()
+        b.restore_session(a.session_cookies)
+        assert b.logged_in is True
+
+        sent = []
+        with (
+            patch.object(b.session, "send", side_effect=_answer_by_url(sent)),
+            patch.object(b, "login") as login,
+        ):
+            assert b.session_valid() is True
+            probe, probe_kwargs = sent[0]
+            assert probe.headers["Cookie"] == "ASP.NET_SessionId=abc"
+            assert probe_kwargs["allow_redirects"] is False
+            assert b.get_usage_data("B") == BILLING
+
+        login.assert_not_called()
