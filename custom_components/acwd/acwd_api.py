@@ -175,13 +175,14 @@ class ACWDClient:
 
             # Handle success response format (array with STATUS)
             if not (isinstance(login_data, list) and len(login_data) > 0):
-                _LOGGER.error("Unexpected login response: %s", login_data)
+                _LOGGER.error("Unexpected login response type: %s", type(login_data).__name__)
                 return False
 
             main_table = login_data[0]
 
             if KEY_STATUS not in main_table:
-                _LOGGER.error("Unexpected response structure: %s", main_table)
+                keys = sorted(main_table) if isinstance(main_table, dict) else type(main_table).__name__
+                _LOGGER.error("Unexpected login response row, keys: %s", keys)
                 return False
 
             status = str(main_table[KEY_STATUS])  # Convert to string for comparison
@@ -196,15 +197,14 @@ class ACWDClient:
                 self._navigate_to_dashboard(main_table)
                 return True
 
-            _LOGGER.error("Unexpected response structure: %s", main_table)
+            _LOGGER.error("Unexpected login response row, keys: %s", sorted(main_table))
             return False
 
-        except ValueError:
-            _LOGGER.exception("Failed to parse login response JSON")
+        except ValueError as err:
+            _LOGGER.error("Failed to parse login response JSON: %s", type(err).__name__)
             return False
         except KeyError, TypeError, IndexError:
             _LOGGER.exception("Error processing validateLogin response")
-            _LOGGER.debug("Response text: %s", validate_response.text[:200])
             return False
 
     def login(self):
