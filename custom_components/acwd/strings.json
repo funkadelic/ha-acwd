@@ -25,7 +25,7 @@
       },
       "reauth_confirm": {
         "title": "Sign in to ACWD again",
-        "description": "Your ACWD session for **{name}** has expired. Select Submit and ACWD will send you a verification code."
+        "description": "Your authentication for **{name}** has expired. Select Submit and ACWD will send you a verification code."
       },
       "reauth_password": {
         "title": "Update your ACWD password",
