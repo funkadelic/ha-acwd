@@ -1,9 +1,14 @@
 """Tests for recognising the one-time-code challenge in validateLogin responses."""
 
 import json
+import logging
+from http.client import HTTPMessage
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
+import requests
+from requests.cookies import extract_cookies_to_jar
 
 from custom_components.acwd.acwd_api import MfaRequired
 from tests.helpers import make_client as _make_client
@@ -125,3 +130,74 @@ class TestSessionResume:
             assert b.get_usage_data("B") == BILLING
 
         login.assert_not_called()
+
+
+def _status_response(status, raise_error=None):
+    resp = MagicMock()
+    resp.status_code = status
+    if raise_error:
+        resp.raise_for_status.side_effect = raise_error
+    return resp
+
+
+class TestSessionProbeAndCookies:
+    def test_session_valid_redirect_is_expired(self):
+        client = _make_client()
+        client.restore_session({"ASP.NET_SessionId": "abc"})
+        with patch.object(client.session, "send", return_value=_status_response(302)) as send:
+            assert client.session_valid() is False
+        assert send.call_args.kwargs["allow_redirects"] is False
+
+    def test_session_valid_server_error_raises(self):
+        client = _make_client()
+        resp = _status_response(500, requests.HTTPError("boom"))
+        with patch.object(client.session, "send", return_value=resp), pytest.raises(requests.HTTPError):
+            client.session_valid()
+
+    def test_session_valid_other_status_is_false(self):
+        client = _make_client()
+        with patch.object(client.session, "send", return_value=_status_response(204)):
+            assert client.session_valid() is False
+
+    @pytest.mark.parametrize("error", [requests.Timeout("t"), requests.ConnectionError("c")], ids=["timeout", "connection"])
+    def test_session_valid_network_errors_propagate(self, error, caplog):
+        client = _make_client()
+        with (
+            caplog.at_level(logging.WARNING),
+            patch.object(client.session, "send", side_effect=error),
+            pytest.raises(type(error)),
+        ):
+            client.session_valid()
+        assert any(r.levelname == "WARNING" and "usages.aspx" in r.getMessage() for r in caplog.records)
+
+    @pytest.mark.parametrize("cookies", [None, {}], ids=["none", "empty"])
+    def test_restore_session_none_and_empty_stay_logged_out(self, cookies):
+        client = _make_client()
+        client.restore_session(cookies)
+        assert client.logged_in is False
+        assert len(client.session.cookies) == 0
+
+    @pytest.mark.parametrize("url", ["http://portal.acwd.org/portal/usages.aspx", "https://example.com/"])
+    def test_restore_session_cookie_only_sent_over_https(self, url):
+        client = _make_client()
+        client.restore_session({"ASP.NET_SessionId": "abc"})
+        prepared = client.session.prepare_request(requests.Request("GET", url))
+        assert "Cookie" not in prepared.headers
+
+    def test_session_cookies_from_server_set_cookie(self):
+        client = _make_client()
+        msg = HTTPMessage()
+        msg.add_header("Set-Cookie", "ASP.NET_SessionId=abc; path=/; secure; HttpOnly; SameSite=Lax")
+        msg.add_header("Set-Cookie", "Other=zzz; path=/")
+        request = requests.Request("GET", "https://portal.acwd.org/portal/usages.aspx").prepare()
+        response = SimpleNamespace(_original_response=SimpleNamespace(msg=msg))
+        extract_cookies_to_jar(client.session.cookies, request, response)
+        assert client.session_cookies == {"ASP.NET_SessionId": "abc"}
+
+    def test_restore_session_cookie_values_not_logged(self, caplog):
+        client = _make_client()
+        with caplog.at_level(logging.DEBUG), patch.object(client.session, "send", return_value=_status_response(302)):
+            client.restore_session({"ASP.NET_SessionId": "sekrit-value"})
+            assert client.session_cookies
+            assert client.session_valid() is False
+        assert "sekrit-value" not in caplog.text
