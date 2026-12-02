@@ -228,7 +228,11 @@ async def test_setup_send_failure_restarts(hass, send_kwargs, error):
 
 @pytest.mark.parametrize(
     ("exc", "error"),
-    [(requests.Timeout("timed out"), "cannot_connect"), (RuntimeError("boom"), "unknown")],
+    [
+        (requests.Timeout("timed out"), "cannot_connect"),
+        (requests.exceptions.ChunkedEncodingError("cut off"), "cannot_connect"),
+        (RuntimeError("boom"), "unknown"),
+    ],
 )
 async def test_setup_verify_error_stays_on_code_step(hass, exc, error):
     """A transport or unexpected error on verify keeps the code step."""

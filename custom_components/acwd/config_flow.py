@@ -76,7 +76,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             return await self.hass.async_add_executor_job(func, *args), None
         except MfaRequired, SessionExpired:
             raise
-        except (requests.Timeout, requests.ConnectionError, requests.HTTPError) as err:
+        except requests.RequestException as err:
             _LOGGER.warning("Connection error reaching the ACWD portal: %s", err)
             return None, "cannot_connect"
         except Exception:  # pylint: disable=broad-except
