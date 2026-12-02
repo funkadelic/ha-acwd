@@ -84,6 +84,28 @@ class TestChallengeDetection:
         assert client.logged_in is False
         assert client.user_info == {}
 
+    @pytest.mark.parametrize(
+        ("validate", "raises"),
+        [({"Table": [{"MaskedPhone": PHONE}]}, MfaRequired), ([{"STATUS": "0", "Message": "bad"}], None)],
+        ids=["challenged", "rejected"],
+    )
+    def test_relogin_resets_stale_state(self, validate, raises):
+        client = _make_logged_in_client()
+        client.user_info = {"AccountNumber": "12345"}
+        client._mfa_channel = MFA_CHANNEL_SMS
+        with (
+            patch.object(client.session, "get", return_value=_login_page_response()),
+            patch.object(client.session, "post", side_effect=[_update_state_response(), _validate_login_response(validate)]),
+        ):
+            if raises:
+                with pytest.raises(raises):
+                    client.login()
+            else:
+                assert client.login() is False
+        assert client.logged_in is False
+        assert client.user_info == {}
+        assert client._mfa_channel is None
+
     def test_mfa_required_message_carries_no_contact_data(self):
         err = MfaRequired(PHONE, EMAIL)
         assert str(err) == "verification code required"
@@ -407,6 +429,8 @@ class TestVerifyCode:
             assert client.user_info == {}
             assert client.verify_code("123456") is True
         assert client.logged_in is True
+        with pytest.raises(RuntimeError):
+            client.verify_code("123456")
 
     @pytest.mark.parametrize(
         "rows",

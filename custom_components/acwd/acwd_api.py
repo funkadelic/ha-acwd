@@ -233,6 +233,10 @@ class ACWDClient:
 
     def login(self):
         """Login to the ACWD portal"""
+        # Cookies stay: hourly re-login over the same jar is the long-proven path.
+        self.logged_in = False
+        self.user_info = {}
+        self._mfa_channel = None
         _LOGGER.info("Fetching login page...")
 
         # Step 1: Get the login page to establish session and extract tokens
@@ -566,6 +570,7 @@ class ACWDClient:
         if not self._parse_validate_response(response):
             raise SessionExpired
         self.logged_in = True
+        self._mfa_channel = None
         return True
 
     @staticmethod
