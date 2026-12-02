@@ -153,6 +153,19 @@ class TestServiceUnregistration:
         hass.config_entries.async_unload_platforms.assert_called_once_with(entry, PLATFORMS)
         hass.services.async_remove.assert_not_called()
         assert entry.entry_id not in hass.data.get(DOMAIN, {})
+        coordinator.client.logout.assert_called_once()
+
+    async def test_unload_logout_failure_is_silenced(self):
+        """A failing logout on unload is swallowed and the coordinator is still dropped."""
+        hass = _make_mock_hass()
+        entry = _make_mock_entry("entry_a")
+        coordinator = _make_mock_coordinator(entry)
+        coordinator.client.logout.side_effect = RuntimeError("logout failed")
+        hass.data[DOMAIN] = {entry.entry_id: coordinator}
+
+        assert await async_unload_entry(hass, entry) is True
+
+        assert entry.entry_id not in hass.data[DOMAIN]
 
     async def test_unload_with_no_domain_data_does_not_raise(self):
         """Unloading when hass.data has no DOMAIN key at all does not crash (default {} fallback)."""
@@ -179,6 +192,7 @@ class TestServiceUnregistration:
         assert result is False
         assert entry.entry_id in hass.data[DOMAIN]
         hass.services.async_remove.assert_not_called()
+        coordinator.client.logout.assert_not_called()
 
 
 # ---------------------------------------------------------------------------
