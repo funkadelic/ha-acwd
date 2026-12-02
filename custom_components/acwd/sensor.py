@@ -82,6 +82,13 @@ def _migrate_unknown_account_ids(hass: HomeAssistant, config_entry: ConfigEntry,
     dev_reg.async_update_device(unknown_device.id, new_identifiers={(DOMAIN, account_number)})
 
 
+def _rounded(value, divisor=None):
+    """Round a portal value to 2 places; a JSON null stays None (unknown) instead of raising."""
+    if value is None:
+        return None
+    return round(value / divisor if divisor else value, 2)
+
+
 class ACWDSensorBase(CoordinatorEntity, SensorEntity):
     """Base class for ACWD sensors."""
 
@@ -137,7 +144,7 @@ class ACWDCurrentUsageSensor(ACWDSensorBase):
         # Get current usage (already in gallons from API)
         current_gallons = tentative_data[0].get("SoFar", 0)
 
-        return round(current_gallons, 2)
+        return _rounded(current_gallons)
 
     @property
     def extra_state_attributes(self) -> dict:
@@ -156,10 +163,10 @@ class ACWDCurrentUsageSensor(ACWDSensorBase):
         expected_gallons = data.get("ExpectedUsage", 0)
 
         return {
-            "usage_hcf": round(current_gallons / HCF_TO_GALLONS, 2),
-            "usage_gallons": round(current_gallons, 2),
-            "expected_total_hcf": round(expected_gallons / HCF_TO_GALLONS, 2),
-            "expected_total_gallons": round(expected_gallons, 2),
+            "usage_hcf": _rounded(current_gallons, HCF_TO_GALLONS),
+            "usage_gallons": _rounded(current_gallons),
+            "expected_total_hcf": _rounded(expected_gallons, HCF_TO_GALLONS),
+            "expected_total_gallons": _rounded(expected_gallons),
             "cycle_date": data.get("UsageDate"),
         }
 
@@ -189,7 +196,7 @@ class ACWDCurrentCycleSensor(ACWDSensorBase):
 
         # API returns gallons already
         expected_gallons = tentative_data[0].get("ExpectedUsage", 0)
-        return round(expected_gallons, 2)
+        return _rounded(expected_gallons)
 
 
 class ACWDLastBillingCycleSensor(ACWDSensorBase):
@@ -220,7 +227,7 @@ class ACWDLastBillingCycleSensor(ACWDSensorBase):
         # API returns gallons already
         usage_gallons = last_cycle.get("UsageValue", 0)
 
-        return round(usage_gallons, 2)
+        return _rounded(usage_gallons)
 
     @property
     def extra_state_attributes(self) -> dict:
@@ -241,7 +248,7 @@ class ACWDLastBillingCycleSensor(ACWDSensorBase):
             "to_date": last_cycle.get("ToDate"),
             "usage_date": last_cycle.get("UsageDate"),
             "service_charge": last_cycle.get("ServiceCharge"),
-            "usage_hcf": round(usage_gallons / HCF_TO_GALLONS, 2),
+            "usage_hcf": _rounded(usage_gallons, HCF_TO_GALLONS),
             "high_usage_level": last_cycle.get("HighUsage"),
         }
 
@@ -271,7 +278,7 @@ class ACWDAverageSensor(ACWDSensorBase):
 
         # API returns gallons already
         average_gallons = tentative_data[0].get("Average", 0)
-        return round(average_gallons, 2)
+        return _rounded(average_gallons)
 
 
 class ACWDHighestSensor(ACWDSensorBase):
@@ -299,4 +306,4 @@ class ACWDHighestSensor(ACWDSensorBase):
 
         # API returns gallons already
         highest_gallons = tentative_data[0].get("Highest", 0)
-        return round(highest_gallons, 2)
+        return _rounded(highest_gallons)

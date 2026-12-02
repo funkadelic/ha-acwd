@@ -1,5 +1,6 @@
 """Tests for sensor.py - ACWD sensor entities."""
 
+import copy
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -51,7 +52,7 @@ def mock_coordinator():
     coordinator = MagicMock()
     # Cleared on logout before the sensors are created, so sensors must not read it.
     coordinator.client.user_info = {}
-    coordinator.data = SAMPLE_COORDINATOR_DATA
+    coordinator.data = copy.deepcopy(SAMPLE_COORDINATOR_DATA)
     return coordinator
 
 
@@ -403,3 +404,58 @@ class TestMigrateUnknownAccountIds:
         _migrate_unknown_account_ids(hass, entry, "57784")
 
         assert ent_reg.async_get(entity.entity_id).unique_id == "57784_current_usage"
+
+
+# -- JSON null fields ---------------------------------------------------------
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("sensor_cls", "section", "field"),
+    [
+        (ACWDCurrentUsageSensor, "getTentativeData", "SoFar"),
+        (ACWDCurrentCycleSensor, "getTentativeData", "ExpectedUsage"),
+        (ACWDAverageSensor, "getTentativeData", "Average"),
+        (ACWDHighestSensor, "getTentativeData", "Highest"),
+        (ACWDLastBillingCycleSensor, "objUsageGenerationResultSetTwo", "UsageValue"),
+    ],
+)
+def test_null_field_reads_as_unknown(mock_coordinator, mock_config_entry, sensor_cls, section, field):
+    """A field the portal sends as JSON null makes the sensor unknown instead of raising."""
+    mock_coordinator.data[section][-1][field] = None
+    mock_coordinator.data[section][0][field] = None
+    sensor = sensor_cls(mock_coordinator, mock_config_entry)
+
+    assert sensor.native_value is None
+
+
+@pytest.mark.unit
+def test_null_fields_leave_current_usage_attributes_unknown(mock_coordinator, mock_config_entry):
+    """Null usage figures become None attributes; the rest still populate."""
+    mock_coordinator.data["getTentativeData"][0].update(SoFar=None, ExpectedUsage=None)
+    attrs = ACWDCurrentUsageSensor(mock_coordinator, mock_config_entry).extra_state_attributes
+
+    assert attrs["usage_hcf"] is None
+    assert attrs["usage_gallons"] is None
+    assert attrs["expected_total_hcf"] is None
+    assert attrs["expected_total_gallons"] is None
+    assert attrs["cycle_date"] == "01/15/2026"
+
+
+@pytest.mark.unit
+def test_null_usage_leaves_last_cycle_hcf_unknown(mock_coordinator, mock_config_entry):
+    """A null last-cycle usage gives a None usage_hcf attribute instead of raising."""
+    for record in mock_coordinator.data["objUsageGenerationResultSetTwo"]:
+        record["UsageValue"] = None
+
+    assert ACWDLastBillingCycleSensor(mock_coordinator, mock_config_entry).extra_state_attributes["usage_hcf"] is None
+
+
+@pytest.mark.unit
+def test_whole_gallon_value_keeps_its_type(mock_coordinator, mock_config_entry):
+    """A whole-gallon value is reported as given, not turned into a float."""
+    mock_coordinator.data["getTentativeData"][0]["SoFar"] = 5000
+    value = ACWDCurrentUsageSensor(mock_coordinator, mock_config_entry).native_value
+
+    assert value == 5000
+    assert isinstance(value, int)

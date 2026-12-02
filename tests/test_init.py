@@ -1353,6 +1353,30 @@ class TestCoordinatorImportTodayHourlyData:
                 f"Expected latest-hour log with '1:00 AM' and count 2. Calls: {info_calls}"
             )
 
+    async def test_null_usage_value_still_imports(self):
+        """A record whose UsageValue is JSON null counts as zero usage and the import still runs."""
+        coord = self._make_coordinator()
+        coord.client.get_usage_data.return_value = {
+            "objUsageGenerationResultSetTwo": [
+                {"Hourly": "12:00 AM", "UsageValue": 1.5},
+                {"Hourly": "1:00 AM", "UsageValue": None},
+            ]
+        }
+        coord.client.meter_number = "230057301"
+
+        with (
+            patch("custom_components.acwd.dt_util") as mock_dt_util,
+            patch("custom_components.acwd.local_midnight"),
+            patch("custom_components.acwd.async_import_hourly_statistics", new_callable=AsyncMock) as mock_import,
+            patch("custom_components.acwd._LOGGER") as mock_logger,
+        ):
+            mock_dt_util.now.return_value = datetime.datetime(2025, 12, 10, 14, 0, 0)
+
+            await coord._import_today_hourly_data()
+
+        mock_import.assert_awaited_once()
+        mock_logger.warning.assert_not_called()
+
     async def test_record_missing_usage_value_key_still_imports(self):
         """A record without a 'UsageValue' key defaults to zero usage and import still proceeds."""
         coord = self._make_coordinator()
