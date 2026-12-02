@@ -128,6 +128,14 @@ def prompt_for_code(client):
 
 def login_client(username, password):
     """Log in once, prompting for a verification code when needed. Returns the client or None."""
+    try:
+        return _login_client(username, password)
+    except _api_mod.requests.RequestException as err:
+        print(f"[FAIL] Network error during login: {type(err).__name__}")
+        return None
+
+
+def _login_client(username, password):
     client = ACWDClient(username, password)
     try:
         ok = client.login()

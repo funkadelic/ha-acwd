@@ -63,7 +63,7 @@ python test_login.py
 
 ### Accounts that require a verification code
 
-If the portal asks for a one-time code, the script asks whether to send it by SMS or email (it does not ask when only one is offered), sends the code, and asks you to enter it. You get three tries, then the script stops so the portal does not lock the account. The script logs in once per run, so every run asks for a new code. Run it from a terminal: without input it stops instead of waiting for a code.
+If the portal asks for a one-time code, the script asks whether to send it by SMS or email (it does not ask when only one is offered), sends the code, and asks you to enter it. You get three tries, then the script stops so the portal does not lock the account. The script logs in once per run, so every run asks for a new code. Run it from a terminal: if standard input is closed (EOF), it stops instead of waiting for a code.
 
 ## What the Tests Do
 
