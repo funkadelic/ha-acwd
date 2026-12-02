@@ -399,8 +399,30 @@ class TestSendCode:
         ):
             client.send_code(MFA_CHANNEL_SMS)
 
+    def test_send_code_without_a_fresh_token_is_false(self):
+        """No token on the code page means no send request with a stale token."""
+        client = _make_client()
+        with (
+            patch.object(client.session, "get", return_value=_auth_page("")),
+            patch.object(client.session, "post") as post,
+        ):
+            assert client.send_code(MFA_CHANNEL_SMS) is False
+        post.assert_not_called()
+
 
 class TestVerifyCode:
+    def test_verify_code_without_a_fresh_token_ends_the_step(self):
+        """No token on the code page means the step restarts instead of posting a stale token."""
+        client = _make_client()
+        client._mfa_channel = MFA_CHANNEL_EMAIL
+        with (
+            patch.object(client.session, "get", return_value=_auth_page("")),
+            patch.object(client.session, "post") as post,
+            pytest.raises(SessionExpired),
+        ):
+            client.verify_code("123456")
+        post.assert_not_called()
+
     def test_verify_code_before_send_code_raises(self):
         client = _make_client()
         with (

@@ -57,7 +57,7 @@ def _mock_usage_page():
     """Return a mock response for the usage page GET."""
     resp = MagicMock()
     resp.status_code = 200
-    resp.text = "<html></html>"
+    resp.text = '<html><input id="hdnCSRFToken" value="usage-token"></html>'
     return resp
 
 

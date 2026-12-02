@@ -11,8 +11,9 @@ Exception handling patterns:
 - get_usage_data(): returns None on parse or data failures; raises RuntimeError if
   called before login(); raises on network errors from LoadWaterUsage. Callers check
   None for graceful degradation.
-- logout(): closes the session and clears all sensitive state. ACWD uses session
-  cookies so session.close() is sufficient; no server-side logout endpoint is needed.
+- logout(): closes the session and clears the token, user info and meter number; the
+  credentials stay for the next login(). ACWD uses session cookies so session.close()
+  is sufficient; no server-side logout endpoint is needed.
 - restore_session(), session_cookies, session_valid(): resume a session from whitelisted
   cookies; network errors propagate and no cookie value is logged.
 - send_code(), verify_code(): finish a challenged login on the client that raised MfaRequired.
@@ -448,7 +449,10 @@ class ACWDClient:
         self._water_meter_number = self._select_meter(meter_details)
 
     def _refresh_csrf_token(self, page=PAGE_USAGE):
-        """Update self.csrf_token from a portal page when it carries one; network errors propagate."""
+        """Update self.csrf_token from a portal page; False (token unchanged) when the page has none.
+
+        Network errors propagate.
+        """
         page_url = f"{self.base_url}{page}"
         try:
             page_response = self.session.get(page_url, timeout=HTTP_TIMEOUT)
@@ -456,16 +460,16 @@ class ACWDClient:
             _LOGGER.warning(LOG_NETWORK_ERROR, page_url, e)
             raise
 
-        if page_response.status_code != 200:
-            return
-
-        soup = BeautifulSoup(page_response.text, PARSER_HTML)
-        csrf_input = soup.find("input", {"id": FIELD_CSRF_TOKEN})
-        if csrf_input:
-            fresh_csrf = csrf_input.get("value", "")
-            if fresh_csrf:
-                self.csrf_token = fresh_csrf
-                _LOGGER.info("Got fresh CSRF token from %s", page)
+        fresh_csrf = None
+        if page_response.status_code == 200:
+            csrf_input = BeautifulSoup(page_response.text, PARSER_HTML).find("input", {"id": FIELD_CSRF_TOKEN})
+            fresh_csrf = csrf_input.get("value") if csrf_input else None
+        if not fresh_csrf:
+            _LOGGER.warning("No CSRF token from %s (status %s)", page, page_response.status_code)
+            return False
+        self.csrf_token = fresh_csrf
+        _LOGGER.info("Got fresh CSRF token from %s", page)
+        return True
 
     def _post_authentication(self, method, body):
         """POST a WebMethod on Authentication.aspx; None on a non-200 status.
@@ -509,7 +513,8 @@ class ACWDClient:
         """
         if channel not in (MFA_CHANNEL_SMS, MFA_CHANNEL_EMAIL):
             raise ValueError("unsupported verification channel")
-        self._refresh_csrf_token(PAGE_AUTHENTICATION)
+        if not self._refresh_csrf_token(PAGE_AUTHENTICATION):
+            return False
         self._mfa_channel = channel
         response = self._post_authentication(
             "CreateTwoFactorAuthenticationToken", {"authenticationType": channel, "isEdgeBrowser": False}
@@ -543,7 +548,8 @@ class ACWDClient:
         code = str(code).strip()
         if not code:
             raise ValueError("verification code is empty")
-        self._refresh_csrf_token(PAGE_AUTHENTICATION)
+        if not self._refresh_csrf_token(PAGE_AUTHENTICATION):
+            raise SessionExpired
         response = self._post_authentication(
             "VerifyTwoFactorAuthenticationTokenAsync",
             {"token": code, "authenticationType": self._mfa_channel, "isEdgeBrowser": False},
@@ -623,7 +629,8 @@ class ACWDClient:
 
         _LOGGER.info("Fetching usage data (mode=%s, hourly_type=%s)...", mode, hourly_type)
 
-        self._refresh_csrf_token()
+        if not self._refresh_csrf_token():
+            return None
 
         formatted_date = self._format_api_date(str_date)
 
@@ -638,8 +645,7 @@ class ACWDClient:
         }
 
         # Add CSRF token to header (lowercase as per browser)
-        if self.csrf_token:
-            headers["csrftoken"] = self.csrf_token
+        headers["csrftoken"] = self.csrf_token
 
         # Discover meter number if not cached; an empty result is retried on the next fetch
         if not self._water_meter_number:
