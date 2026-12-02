@@ -8,16 +8,41 @@
           "username": "Email Address",
           "password": "Password"
         }
+      },
+      "channel": {
+        "title": "Get a verification code",
+        "description": "ACWD needs to confirm it is you. Choose where to send a one-time code: a text message to {masked_phone} or an email to {masked_email}.",
+        "data": {
+          "channel": "Send the code by"
+        }
+      },
+      "code": {
+        "title": "Enter the verification code",
+        "description": "Enter the code ACWD sent to {destination}.",
+        "data": {
+          "code": "Verification code"
+        }
       }
     },
     "error": {
       "cannot_connect": "Failed to connect to ACWD portal",
       "invalid_auth": "Invalid username or password",
-      "mfa_required": "This ACWD account requires a verification code to sign in",
-      "unknown": "Unexpected error occurred"
+      "unknown": "Unexpected error occurred",
+      "invalid_code": "That code was not accepted. Check it and try again",
+      "code_expired": "The verification step expired or was locked after too many tries. Submit again to get a new code",
+      "code_not_sent": "ACWD could not send the code. Try again"
     },
     "abort": {
-      "already_configured": "Account is already configured"
+      "already_configured": "Account is already configured",
+      "no_code_channel": "ACWD did not offer a phone number or email address to send a verification code to"
+    }
+  },
+  "selector": {
+    "channel": {
+      "options": {
+        "sms": "Text message",
+        "email": "Email"
+      }
     }
   },
   "options": {

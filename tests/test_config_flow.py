@@ -8,6 +8,7 @@ import pytest
 import requests
 
 from custom_components.acwd.config_flow import STEP_USER_DATA_SCHEMA, ConfigFlow
+from custom_components.acwd.const import MFA_CHANNEL_OPTIONS
 from tests.test_acwd_api import _login_page_response, _update_state_response, _validate_login_response
 
 # -- Fixtures ----------------------------------------------------------------
@@ -123,11 +124,38 @@ class TestConfigFlowAsyncStepUser:
         assert result["step_id"] == "channel"
 
 
-def test_mfa_required_string_in_both_translation_files():
-    """Both translation files carry the same non-empty mfa_required error."""
+def _strings(name):
     base = Path(__file__).parent.parent / "custom_components" / "acwd"
-    names = ("strings.json", "translations/en.json")
-    texts = [json.loads((base / n).read_text())["config"]["error"]["mfa_required"] for n in names]
-    assert isinstance(texts[0], str)
-    assert texts[0]
-    assert texts[0] == texts[1]
+    return json.loads((base / name).read_text())
+
+
+def _leaves(node):
+    if isinstance(node, dict):
+        for value in node.values():
+            yield from _leaves(value)
+    else:
+        yield node
+
+
+def test_translation_files_match():
+    """Both files carry identical, complete config and selector blocks."""
+    strings = _strings("strings.json")
+    english = _strings("translations/en.json")
+    assert strings["config"] == english["config"]
+    assert strings["selector"] == english["selector"]
+
+    config = strings["config"]
+    assert set(config["step"]) == {"user", "channel", "code"}
+    assert set(config["error"]) == {
+        "cannot_connect",
+        "invalid_auth",
+        "unknown",
+        "invalid_code",
+        "code_expired",
+        "code_not_sent",
+    }
+    assert set(config["abort"]) == {"already_configured", "no_code_channel"}
+    assert set(strings["selector"]["channel"]["options"]) == set(MFA_CHANNEL_OPTIONS)
+    for text in (*_leaves(config), *_leaves(strings["selector"])):
+        assert isinstance(text, str)
+        assert text

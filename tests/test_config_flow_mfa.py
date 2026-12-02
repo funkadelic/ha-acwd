@@ -1,6 +1,9 @@
 """Setup flow tests through the real flow manager, covering the verification code steps."""
 
+import json
 import logging
+import re
+from pathlib import Path
 from unittest.mock import MagicMock, PropertyMock, patch
 
 import pytest
@@ -237,3 +240,17 @@ async def test_setup_masked_contact_and_code_never_logged(hass, caplog):
     for needle in (PHONE, EMAIL, "654321", "123456"):
         assert needle not in caplog.text
         assert all(needle not in r.getMessage() for r in caplog.records)
+
+
+async def test_setup_form_placeholders_match_strings(hass):
+    """Each form supplies exactly the placeholders its description text uses."""
+    steps = json.loads((Path(__file__).parent.parent / "custom_components" / "acwd" / "strings.json").read_text())["config"][
+        "step"
+    ]
+    with patch(CLIENT_PATH, return_value=_fake_client()):
+        channel = await _submit(hass, await _start(hass), USER_INPUT)
+        code = await _submit(hass, channel, {"channel": "sms"})
+
+    for result in (channel, code):
+        used = set(re.findall(r"{(\w+)}", steps[result["step_id"]]["description"]))
+        assert set(result["description_placeholders"]) == used
