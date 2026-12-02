@@ -94,9 +94,11 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 data_schema=vol.Schema({}),
                 errors={"base": error} if error else {},
             )
+        # Keep the username on a restart; the password is entered again.
+        suggested = {k: v for k, v in self._credentials.items() if k != CONF_PASSWORD}
         return self.async_show_form(
             step_id="user",
-            data_schema=STEP_USER_DATA_SCHEMA,
+            data_schema=self.add_suggested_values_to_schema(STEP_USER_DATA_SCHEMA, suggested),
             errors={"base": error} if error else {},
             description_placeholders={},
         )

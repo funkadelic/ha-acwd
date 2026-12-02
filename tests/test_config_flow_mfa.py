@@ -64,6 +64,12 @@ async def _start_reauth(hass, entry):
     return flows[0]
 
 
+def _suggested(result, field):
+    """The suggested value a form carries for one field."""
+    key = next(k for k in result["data_schema"].schema if k == field)
+    return (key.description or {}).get("suggested_value")
+
+
 async def _to_code_step(hass, channel="email"):
     result = await _submit(hass, await _start(hass), USER_INPUT)
     result = await _submit(hass, result, {"channel": channel})
@@ -193,6 +199,8 @@ async def test_setup_expired_restarts_with_new_client(hass, raiser, exc):
             result = await _submit(hass, result, {"code": "123456"})
         assert result["step_id"] == "user"
         assert result["errors"] == {"base": "code_expired"}
+        assert _suggested(result, "username") == "testuser"
+        assert _suggested(result, "password") is None
         await _submit(hass, result, USER_INPUT)
 
     assert client_cls.call_count == 2
@@ -215,6 +223,7 @@ async def test_setup_send_failure_restarts(hass, send_kwargs, error):
 
     assert result["step_id"] == "user"
     assert result["errors"] == {"base": error}
+    assert _suggested(result, "username") == "testuser"
 
 
 @pytest.mark.parametrize(
