@@ -408,11 +408,21 @@ class TestVerifyCode:
             assert client.verify_code("123456") is True
         assert client.logged_in is True
 
-    def test_verify_code_lockout_is_false(self):
-        lockout = _json_resp({"dtResponse": [{"Message": "You exceeded the number of verification attempts."}]})
-        client, post, get = _sent_client(lockout)
+    @pytest.mark.parametrize(
+        "rows",
+        [[], ["row"], {"Message": "x"}, [{}]],
+        ids=["empty", "row_not_dict", "not_list", "no_message"],
+    )
+    def test_verify_code_malformed_rejection_is_false(self, rows):
+        client, post, get = _sent_client(_json_resp({"dtResponse": rows}))
         with post, get:
             assert client.verify_code("123456") is False
+
+    def test_verify_code_lockout_raises_session_expired(self):
+        lockout = _json_resp({"dtResponse": [{"Message": "You exceeded the number of verification attempts."}]})
+        client, post, get = _sent_client(lockout)
+        with post, get, pytest.raises(SessionExpired):
+            client.verify_code("123456")
         assert client.logged_in is False
 
     def test_verify_code_session_expired_raises(self):
@@ -420,20 +430,20 @@ class TestVerifyCode:
         with post, get, pytest.raises(SessionExpired):
             client.verify_code("123456")
 
-    def test_verify_code_non_200_is_false(self):
-        client, post, get = _sent_client(_raw_resp(status=500))
-        with post, get:
-            assert client.verify_code("123456") is False
-
-    def test_verify_code_non_json_is_false(self):
-        client, post, get = _sent_client(_raw_resp({"d": "not json"}))
-        with post, get:
-            assert client.verify_code("123456") is False
-
-    def test_verify_code_unparseable_success_body_is_false(self):
-        client, post, get = _sent_client(_json_resp([{"Other": "x"}]))
-        with post, get:
-            assert client.verify_code("123456") is False
+    @pytest.mark.parametrize(
+        "resp",
+        [
+            _raw_resp(status=500),
+            _raw_resp(json_error=True),
+            _raw_resp({"d": "not json"}),
+            _json_resp([{"Other": "x"}]),
+        ],
+        ids=["non_200", "login_page_html", "non_json_d", "unparseable_success"],
+    )
+    def test_verify_code_terminal_response_raises_session_expired(self, resp):
+        client, post, get = _sent_client(resp)
+        with post, get, pytest.raises(SessionExpired):
+            client.verify_code("123456")
         assert client.logged_in is False
 
     @pytest.mark.parametrize("channel", [MFA_CHANNEL_SMS, MFA_CHANNEL_EMAIL])

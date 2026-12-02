@@ -16,10 +16,8 @@ Exception handling patterns:
 - restore_session(), session_cookies, session_valid(): resume a session from whitelisted
   cookies. session_valid() lets network errors propagate (never reads as expired) and
   no cookie value is ever logged.
-- send_code(), verify_code(): finish a challenged login on the same client that raised
-  MfaRequired. verify_code() returns False for a rejected code so the same instance can
-  retry; SessionExpired means the challenge is gone and the caller restarts from login().
-  Network errors propagate and nothing sensitive is logged.
+- send_code(), verify_code(): finish a challenged login on the client that raised MfaRequired.
+  verify_code() returns False only for a wrong code; SessionExpired means restart from login().
 """
 
 import logging
@@ -65,6 +63,7 @@ FIELD_LOGIN_PASSWORD = "txtpwd"  # password input on the portal login page
 PAGE_USAGE = "usages.aspx?type=WU"
 PAGE_AUTHENTICATION = "Authentication.aspx"
 VALUE_SESSION_EXPIRED = "SessionExpired"
+VALUE_VERIFY_LOCKOUT = "exceeded the number of verification attempts"
 
 
 class MfaRequired(Exception):
@@ -528,8 +527,18 @@ class ACWDClient:
         _LOGGER.info("Send code status: %s", status)
         return str(status) == "1"
 
+    @staticmethod
+    def _is_verify_lockout(data):
+        """True when a dtResponse carries the portal's too-many-attempts message."""
+        rows = data[KEY_DT_RESPONSE]
+        row = rows[0] if isinstance(rows, list) and rows and isinstance(rows[0], dict) else {}
+        return VALUE_VERIFY_LOCKOUT in str(row.get(KEY_MESSAGE, ""))
+
     def verify_code(self, code):
-        """Submit the one-time code; True once logged in, False if rejected (retryable)."""
+        """Submit the one-time code: True once logged in, False for a wrong code (retry on this instance).
+
+        Raises SessionExpired when the step is locked, lapsed or unreadable; restart from login().
+        """
         if self._mfa_channel is None:
             raise RuntimeError("Call send_code() before verify_code().")
         code = str(code).strip()
@@ -541,17 +550,21 @@ class ACWDClient:
             {"token": code, "authenticationType": self._mfa_channel, "isEdgeBrowser": False},
         )
         if response is None:
-            return False
+            raise SessionExpired
         try:
             data = parse_api_response(response.json(), endpoint="VerifyTwoFactorAuthenticationTokenAsync")
         except ValueError as err:
+            # A lapsed challenge redirects to the login page, which is not JSON.
             _LOGGER.error("Unexpected verify code response: %s", type(err).__name__)
-            return False
+            raise SessionExpired from None
         if isinstance(data, dict) and KEY_DT_RESPONSE in data:
+            if self._is_verify_lockout(data):
+                _LOGGER.warning("Verification locked after too many attempts")
+                raise SessionExpired
             _LOGGER.warning("Verification code rejected")
             return False
         if not self._parse_validate_response(response):
-            return False
+            raise SessionExpired
         self.logged_in = True
         return True
 

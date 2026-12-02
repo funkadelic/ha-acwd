@@ -146,7 +146,7 @@ def login_client(username, password):
             if not ok:
                 return None
         except SessionExpired:
-            print("[FAIL] The portal challenge expired; run the script again")
+            print("[FAIL] The portal ended the verification step (expired or too many attempts); run the script again")
             return None
         except EOFError:
             print("[FAIL] No input is available for the verification code; run the script from a terminal")
