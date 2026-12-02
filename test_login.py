@@ -104,8 +104,6 @@ def choose_channel(challenge):
         print(f"The code will be sent by {label}")
         return channel
 
-    for channel, label in options:
-        print(f"  [{channel}] {label}")
     answer = input(f"Send the code by [{MFA_CHANNEL_SMS}] SMS or [{MFA_CHANNEL_EMAIL}] email: ").strip()
     for channel, _ in options:
         if answer == str(channel):
