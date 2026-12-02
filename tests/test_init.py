@@ -4,13 +4,16 @@ Validates the domain-level service registration contract (SRVC-01, SRVC-02, QUAL
 implemented in Phase 2 Plan 02.
 """
 
+import asyncio
 import datetime
 from unittest.mock import AsyncMock, MagicMock, Mock, call, patch
 
 import pytest
 import requests
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.config_entries import ConfigEntryState, current_entry
+from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady, HomeAssistantError, ServiceValidationError
 from homeassistant.util import dt as dt_util
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.acwd import (
     DOMAIN,
@@ -28,6 +31,8 @@ from custom_components.acwd.const import DATE_FORMAT_SLASH_MDY, DEFAULT_RATE_PER
 from tests.helpers import make_mock_coordinator as _make_mock_coordinator
 from tests.helpers import make_mock_entry as _make_mock_entry
 from tests.helpers import make_mock_hass as _make_mock_hass
+from tests.test_acwd_api import _bind_meter_response, _load_water_usage_response, _usage_page_response
+from tests.test_acwd_api_mfa import BILLING, _code_login_get, _code_login_post
 
 # ---------------------------------------------------------------------------
 # SRVC-01: Domain-level service registration
@@ -106,9 +111,25 @@ class TestServiceRegistration:
 
         assert result is True
         mock_client_cls.assert_called_once_with("test_user", "test_pass")
+        mock_client.restore_session.assert_called_once_with(None)
         mock_coord_cls.assert_called_once_with(hass, mock_client, entry)
         assert hass.data[DOMAIN][entry.entry_id] is mock_coord
         hass.config_entries.async_forward_entry_setups.assert_called_once_with(entry, PLATFORMS)
+
+    async def test_async_setup_entry_restores_session_cookies(self):
+        """Saved session cookies in the entry are handed to the client."""
+        hass = _make_mock_hass()
+        entry = _make_mock_entry()
+        entry.data = {**entry.data, "session_cookies": {"ASP.NET_SessionId": "abc"}}
+
+        with (
+            patch("custom_components.acwd.ACWDClient") as mock_client_cls,
+            patch("custom_components.acwd.ACWDDataUpdateCoordinator") as mock_coord_cls,
+        ):
+            mock_coord_cls.return_value.async_config_entry_first_refresh = AsyncMock()
+            await async_setup_entry(hass, entry)
+
+        mock_client_cls.return_value.restore_session.assert_called_once_with({"ASP.NET_SessionId": "abc"})
 
 
 # ---------------------------------------------------------------------------
@@ -950,29 +971,40 @@ class TestHandleImportDailyEdgeCases:
 # ---------------------------------------------------------------------------
 
 
+def _make_stub_coordinator(client=None):
+    """Return a SimpleNamespace stub with the real coordinator session and poll methods bound."""
+    import types
+
+    from custom_components.acwd import ACWDDataUpdateCoordinator
+
+    if client is None:
+        client = MagicMock()
+        client.logged_in = False
+        client.session_cookies = {}
+    coord = types.SimpleNamespace(
+        hass=_make_mock_hass(),
+        client=client,
+        entry=_make_mock_entry(),
+        _last_hourly_import_date=None,
+        _first_update=False,
+        client_lock=asyncio.Lock(),
+    )
+    for name in (
+        "_async_update_data",
+        "async_session",
+        "_async_persist_session",
+        "_import_today_hourly_data",
+        "_import_yesterday_complete_data",
+    ):
+        setattr(coord, name, getattr(ACWDDataUpdateCoordinator, name).__get__(coord))
+    return coord
+
+
 class TestCoordinatorAsyncUpdateData:
     """Tests for ACWDDataUpdateCoordinator._async_update_data."""
 
     def _make_coordinator(self):
-        """Create a coordinator stub using SimpleNamespace pattern (decision [03-01])."""
-        import types
-
-        from custom_components.acwd import ACWDDataUpdateCoordinator
-
-        hass = _make_mock_hass()
-        entry = _make_mock_entry()
-        client = MagicMock()
-        coord = types.SimpleNamespace(
-            hass=hass,
-            client=client,
-            entry=entry,
-            _last_hourly_import_date=None,
-        )
-        # Bind the real methods to our stub
-        coord._async_update_data = ACWDDataUpdateCoordinator._async_update_data.__get__(coord)
-        coord._import_today_hourly_data = ACWDDataUpdateCoordinator._import_today_hourly_data.__get__(coord)
-        coord._import_yesterday_complete_data = ACWDDataUpdateCoordinator._import_yesterday_complete_data.__get__(coord)
-        return coord
+        return _make_stub_coordinator()
 
     async def test_happy_path_returns_data(self):
         """Happy path: login succeeds, billing data returned, sub-imports called."""
@@ -1049,50 +1081,6 @@ class TestCoordinatorAsyncUpdateData:
         with pytest.raises(UpdateFailed, match="Error communicating with ACWD"):
             await coord._async_update_data()
 
-    async def test_logout_called_on_happy_path(self):
-        """Logout is called via finally on the happy path."""
-        coord = self._make_coordinator()
-        coord.client.login.return_value = True
-        coord.client.get_usage_data.return_value = {"summary": "data"}
-        coord.client.logout.return_value = None
-
-        coord._import_today_hourly_data = AsyncMock()
-        coord._import_yesterday_complete_data = AsyncMock()
-
-        await coord._async_update_data()
-
-        assert coord.client.logout.call_count == 1
-
-    async def test_logout_called_on_login_exception(self):
-        """Logout is called via finally even when login raises RuntimeError."""
-        from homeassistant.helpers.update_coordinator import UpdateFailed
-
-        coord = self._make_coordinator()
-        coord.client.login.side_effect = RuntimeError("boom")
-        coord.client.logout.return_value = None
-
-        with pytest.raises(UpdateFailed):
-            await coord._async_update_data()
-
-        coord.client.logout.assert_called_once()
-
-    async def test_logout_called_on_sub_import_exception(self):
-        """Logout is called via finally when a sub-import raises."""
-        from homeassistant.helpers.update_coordinator import UpdateFailed
-
-        coord = self._make_coordinator()
-        coord.client.login.return_value = True
-        coord.client.get_usage_data.return_value = {"summary": "data"}
-        coord.client.logout.return_value = None
-
-        coord._import_today_hourly_data = AsyncMock(side_effect=RuntimeError("sub error"))
-        coord._import_yesterday_complete_data = AsyncMock()
-
-        with pytest.raises(UpdateFailed):
-            await coord._async_update_data()
-
-        coord.client.logout.assert_called_once()
-
     async def test_generic_exception_has_no_retry_after(self):
         """A generic exception raises UpdateFailed without retry_after."""
         from homeassistant.helpers.update_coordinator import UpdateFailed
@@ -1117,20 +1105,143 @@ class TestCoordinatorAsyncUpdateData:
 
         assert exc_info.value.retry_after is None
 
-    async def test_logout_failure_in_finally_is_silenced(self):
-        """Coordinator logout failure in finally block does not propagate."""
-        coord = self._make_coordinator()
-        coord.client.login.return_value = True
+    def _ready(self, coord, **client_attrs):
+        """Make the stub's billing fetch succeed and stub out the sub-imports."""
         coord.client.get_usage_data.return_value = {"summary": "data"}
-        coord.client.logout.side_effect = RuntimeError("logout failed")
-
+        for name, value in client_attrs.items():
+            setattr(coord.client, name, value)
         coord._import_today_hourly_data = AsyncMock()
         coord._import_yesterday_complete_data = AsyncMock()
+        return coord
 
-        # Should not raise despite logout failure
-        result = await coord._async_update_data()
-        assert result == {"summary": "data"}
-        coord.client.logout.assert_called_once()
+    async def test_no_logout_after_successful_poll(self):
+        """A poll never logs the shared session out."""
+        coord = self._ready(self._make_coordinator())
+        coord.client.login.return_value = True
+
+        await coord._async_update_data()
+
+        coord.client.logout.assert_not_called()
+
+    async def test_no_logout_when_login_raises(self):
+        """A failing login does not trigger a logout."""
+        from homeassistant.helpers.update_coordinator import UpdateFailed
+
+        coord = self._make_coordinator()
+        coord.client.login.side_effect = RuntimeError("boom")
+
+        with pytest.raises(UpdateFailed):
+            await coord._async_update_data()
+
+        coord.client.logout.assert_not_called()
+
+    async def test_no_logout_when_sub_import_raises(self):
+        """A failing sub-import does not trigger a logout."""
+        from homeassistant.helpers.update_coordinator import UpdateFailed
+
+        coord = self._ready(self._make_coordinator())
+        coord.client.login.return_value = True
+        coord._import_today_hourly_data = AsyncMock(side_effect=RuntimeError("sub error"))
+
+        with pytest.raises(UpdateFailed):
+            await coord._async_update_data()
+
+        coord.client.logout.assert_not_called()
+
+    async def test_session_valid_skips_login(self):
+        """A restored session that the probe accepts is used without logging in."""
+        coord = self._ready(self._make_coordinator(), logged_in=True, session_valid=Mock(return_value=True))
+
+        assert await coord._async_update_data() == {"summary": "data"}
+
+        coord.client.login.assert_not_called()
+
+    async def test_session_expired_logs_in_again(self):
+        """A session the probe rejects triggers exactly one login."""
+        coord = self._ready(self._make_coordinator(), logged_in=True, session_valid=Mock(return_value=False))
+        coord.client.login.return_value = True
+
+        await coord._async_update_data()
+
+        coord.client.login.assert_called_once()
+
+    async def test_session_without_cookies_skips_probe(self):
+        """With no session at all the probe is skipped and login runs."""
+        coord = self._ready(self._make_coordinator())
+        coord.client.login.return_value = True
+
+        await coord._async_update_data()
+
+        coord.client.session_valid.assert_not_called()
+        coord.client.login.assert_called_once()
+
+    async def test_session_probe_network_error_retries_without_login(self):
+        """A probe network error is transient: retry later and never log in."""
+        from homeassistant.helpers.update_coordinator import UpdateFailed
+
+        coord = self._make_coordinator()
+        coord.client.logged_in = True
+        coord.client.session_valid.side_effect = requests.Timeout("timed out")
+
+        with pytest.raises(UpdateFailed, match="Network error") as exc_info:
+            await coord._async_update_data()
+
+        assert exc_info.value.retry_after == 300
+        coord.client.login.assert_not_called()
+
+    async def test_mfa_challenge_raises_config_entry_auth_failed(self):
+        """A challenged login becomes an auth failure, not a transient UpdateFailed."""
+        from homeassistant.helpers.update_coordinator import UpdateFailed
+
+        from custom_components.acwd.acwd_api import MfaRequired
+
+        coord = self._make_coordinator()
+        coord.client.login.side_effect = MfaRequired("XXXXXX9876", None)
+
+        with pytest.raises(ConfigEntryAuthFailed, match="Verification code required") as exc_info:
+            await coord._async_update_data()
+
+        assert not isinstance(exc_info.value, UpdateFailed)
+        coord.client.send_code.assert_not_called()
+        coord.client.verify_code.assert_not_called()
+
+    async def test_persist_writes_changed_cookies(self):
+        """Changed cookies are written to the entry alongside the existing data."""
+        coord = self._ready(self._make_coordinator())
+        coord.client.login.return_value = True
+        coord.client.session_cookies = {"ASP.NET_SessionId": "new"}
+
+        await coord._async_update_data()
+
+        coord.hass.config_entries.async_update_entry.assert_called_once_with(
+            coord.entry,
+            data={"username": "test_user", "password": "test_pass", "session_cookies": {"ASP.NET_SessionId": "new"}},
+        )
+
+    async def test_persist_skips_unchanged_cookies(self):
+        """Cookies equal to the stored ones cause no write."""
+        coord = self._ready(self._make_coordinator())
+        coord.client.login.return_value = True
+        coord.client.session_cookies = {"ASP.NET_SessionId": "same"}
+        coord.entry.data = {**coord.entry.data, "session_cookies": {"ASP.NET_SessionId": "same"}}
+
+        await coord._async_update_data()
+
+        coord.hass.config_entries.async_update_entry.assert_not_called()
+
+    async def test_persist_runs_when_poll_body_raises(self):
+        """Cookies refreshed by a login are still saved when the poll body fails."""
+        from homeassistant.helpers.update_coordinator import UpdateFailed
+
+        coord = self._ready(self._make_coordinator())
+        coord.client.login.return_value = True
+        coord.client.session_cookies = {"ASP.NET_SessionId": "new"}
+        coord._import_today_hourly_data = AsyncMock(side_effect=RuntimeError("sub error"))
+
+        with pytest.raises(UpdateFailed):
+            await coord._async_update_data()
+
+        coord.hass.config_entries.async_update_entry.assert_called_once()
 
     async def test_yesterday_import_runs_before_today_import(self):
         """Yesterday's import runs first and today's import continues from the sums it returned."""
@@ -1599,4 +1710,70 @@ class TestACWDDataUpdateCoordinatorInit:
         assert coordinator.client is client
         assert coordinator.entry is entry
         assert coordinator._last_hourly_import_date is None
+        assert isinstance(coordinator.client_lock, asyncio.Lock)
         mock_super_init.assert_called_once_with(hass, _LOGGER, name=DOMAIN, update_interval=UPDATE_INTERVAL)
+
+
+# ---------------------------------------------------------------------------
+# Setup and first refresh against a real hass
+# ---------------------------------------------------------------------------
+
+
+def _session_get(url, **_kwargs):
+    return _usage_page_response()
+
+
+def _session_post(url, **_kwargs):
+    if "BindMultiMeter" in url:
+        return _bind_meter_response([{"MeterNumber": "230057301", "IsAMI": True, "MeterType": "W"}])
+    return _load_water_usage_response(BILLING)
+
+
+@pytest.mark.integration
+class TestCoordinatorSessionEndToEnd:
+    """async_setup_entry drives a real coordinator over a patched portal."""
+
+    @staticmethod
+    def _entry(hass, **extra):
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            unique_id="12345",
+            state=ConfigEntryState.SETUP_IN_PROGRESS,
+            data={"username": "test_user", "password": "test_pass", **extra},  # NOSONAR
+        )
+        entry.add_to_hass(hass)
+        current_entry.set(entry)
+        return entry
+
+    async def test_first_refresh_reuses_restored_session_without_login(self, hass):
+        """Restored cookies set the entry up and poll without any login."""
+        entry = self._entry(hass, session_cookies={"ASP.NET_SessionId": "abc"})
+
+        with (
+            patch.object(hass.config_entries, "async_forward_entry_setups", AsyncMock()),
+            patch("custom_components.acwd.async_import_hourly_statistics", AsyncMock()),
+            patch("custom_components.acwd.ACWDClient.login") as login,
+            patch("requests.Session.get", side_effect=_session_get) as get,
+            patch("requests.Session.post", side_effect=_session_post),
+        ):
+            assert await async_setup_entry(hass, entry) is True
+
+        coordinator = hass.data[DOMAIN][entry.entry_id]
+        assert coordinator.data == BILLING
+        login.assert_not_called()
+        assert get.call_args_list[0].kwargs["allow_redirects"] is False
+        assert entry.data["session_cookies"] == {"ASP.NET_SessionId": "abc"}
+
+    async def test_first_refresh_challenged_raises_auth_failed(self, hass):
+        """A challenged login fails setup as an auth error, not a retry."""
+        entry = self._entry(hass)
+
+        with (
+            patch("requests.Session.get", side_effect=_code_login_get),
+            patch("requests.Session.post", side_effect=_code_login_post),
+            patch.object(entry, "async_start_reauth"),
+            pytest.raises(ConfigEntryAuthFailed, match="Verification code required") as exc_info,
+        ):
+            await async_setup_entry(hass, entry)
+
+        assert not isinstance(exc_info.value, ConfigEntryNotReady)

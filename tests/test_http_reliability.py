@@ -18,6 +18,7 @@ from tests.helpers import make_logged_in_client as _make_logged_in_client
 from tests.helpers import make_mock_coordinator as _make_mock_coordinator
 from tests.helpers import make_mock_entry as _make_mock_entry
 from tests.helpers import make_mock_hass as _make_mock_hass
+from tests.test_init import _make_stub_coordinator
 
 # ---------------------------------------------------------------------------
 # Shared helpers
@@ -345,16 +346,6 @@ class TestCsrfRefreshTimeoutPropagates:
 class TestCoordinatorNetworkErrors:
     """Test 6 & 9: _async_update_data() raises UpdateFailed on network errors."""
 
-    def _make_coordinator_stub(self, hass, client):
-        """Build a minimal namespace that satisfies _async_update_data's self requirements."""
-        import types
-
-        from custom_components.acwd import ACWDDataUpdateCoordinator
-
-        stub = types.SimpleNamespace(hass=hass, client=client)
-        stub._async_update_data = lambda: ACWDDataUpdateCoordinator._async_update_data(stub)
-        return stub
-
     @pytest.mark.parametrize(
         "error",
         [
@@ -367,11 +358,11 @@ class TestCoordinatorNetworkErrors:
         """_async_update_data() raises UpdateFailed on network errors."""
         from homeassistant.helpers.update_coordinator import UpdateFailed
 
-        hass = _make_mock_hass()
         mock_client = MagicMock()
+        mock_client.logged_in = False
         mock_client.login.side_effect = error
 
-        stub = self._make_coordinator_stub(hass, mock_client)
+        stub = _make_stub_coordinator(mock_client)
 
         with pytest.raises(UpdateFailed) as exc_info:
             await stub._async_update_data()

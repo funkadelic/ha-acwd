@@ -2,22 +2,25 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import timedelta
 
 import requests
 import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME, Platform
-from homeassistant.core import HomeAssistant, ServiceCall
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.core import HomeAssistant, ServiceCall, callback
+from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
-from .acwd_api import ACWDClient
-from .const import CONF_RATE_PER_UNIT, DATE_FORMAT_SLASH_MDY, DEFAULT_RATE_PER_UNIT, DOMAIN
+from .acwd_api import ACWDClient, MfaRequired
+from .const import CONF_RATE_PER_UNIT, CONF_SESSION_COOKIES, DATE_FORMAT_SLASH_MDY, DEFAULT_RATE_PER_UNIT, DOMAIN
 from .helpers import local_midnight
 from .statistics import (
     async_import_daily_statistics,
@@ -39,6 +42,7 @@ SERVICE_IMPORT_DAILY = "import_daily_data"
 
 # Error messages
 ERROR_LOGIN_FAILED = "Failed to login to ACWD portal"
+ERROR_MFA_REQUIRED = "Verification code required to log in to the ACWD portal"
 
 # Time constants for morning import window
 MORNING_IMPORT_END_HOUR = 12  # Only import yesterday's data before noon
@@ -265,6 +269,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     # Create ACWD client
     client = ACWDClient(entry.data[CONF_USERNAME], entry.data[CONF_PASSWORD])
+    client.restore_session(entry.data.get(CONF_SESSION_COOKIES))
 
     # Create update coordinator
     coordinator = ACWDDataUpdateCoordinator(hass, client, entry)
@@ -300,6 +305,7 @@ class ACWDDataUpdateCoordinator(DataUpdateCoordinator):
         self.entry = entry
         self._last_hourly_import_date = None
         self._first_update = True
+        self.client_lock = asyncio.Lock()
 
         super().__init__(
             hass,
@@ -308,32 +314,48 @@ class ACWDDataUpdateCoordinator(DataUpdateCoordinator):
             update_interval=UPDATE_INTERVAL,
         )
 
+    @asynccontextmanager
+    async def async_session(self) -> AsyncIterator[ACWDClient]:
+        """Yield the shared client under the lock, logging in only when the session is missing or expired."""
+        async with self.client_lock:
+            try:
+                alive = self.client.logged_in and await self.hass.async_add_executor_job(self.client.session_valid)
+                if not alive and not await self.hass.async_add_executor_job(self.client.login):
+                    raise UpdateFailed(ERROR_LOGIN_FAILED)
+                yield self.client
+            finally:
+                self._async_persist_session()
+
+    @callback
+    def _async_persist_session(self) -> None:
+        """Save the session cookies to the config entry when they changed."""
+        cookies = self.client.session_cookies
+        if cookies != self.entry.data.get(CONF_SESSION_COOKIES):
+            self.hass.config_entries.async_update_entry(self.entry, data={**self.entry.data, CONF_SESSION_COOKIES: cookies})
+
     async def _async_update_data(self) -> dict:
-        """Fetch data from ACWD.
+        """Fetch data from ACWD, reusing the shared portal session.
 
         Returns:
             dict: Usage data from ACWD portal
         """
         try:
-            # Login and fetch data
-            logged_in = await self.hass.async_add_executor_job(self.client.login)
+            async with self.async_session():
+                # Get billing cycle data (mode='B' for complete summary data)
+                data = await self.hass.async_add_executor_job(self.client.get_usage_data, "B")
 
-            if not logged_in:
-                raise UpdateFailed(ERROR_LOGIN_FAILED)
+                if not data:
+                    raise UpdateFailed("No data returned from ACWD portal")
 
-            # Get billing cycle data (mode='B' for complete summary data)
-            data = await self.hass.async_add_executor_job(self.client.get_usage_data, "B")
+                # Yesterday catch-up MUST run before today's import, otherwise today's baseline
+                # anchors against an incomplete yesterday, producing negative midnight buckets.
+                yesterday_sums = await self._import_yesterday_complete_data()
+                await self._import_today_hourly_data(yesterday_sums)
 
-            if not data:
-                raise UpdateFailed("No data returned from ACWD portal")
+                return data
 
-            # Yesterday catch-up MUST run before today's import — otherwise today's baseline
-            # anchors against an incomplete yesterday, producing negative midnight buckets.
-            yesterday_sums = await self._import_yesterday_complete_data()
-            await self._import_today_hourly_data(yesterday_sums)
-
-            return data
-
+        except MfaRequired as err:
+            raise ConfigEntryAuthFailed(ERROR_MFA_REQUIRED) from err
         except (requests.Timeout, requests.ConnectionError) as err:
             raise UpdateFailed(
                 f"Network error communicating with ACWD portal: {err}",
@@ -343,11 +365,6 @@ class ACWDDataUpdateCoordinator(DataUpdateCoordinator):
             raise
         except Exception as err:
             raise UpdateFailed(f"Error communicating with ACWD: {err}") from err
-        finally:
-            try:
-                await self.hass.async_add_executor_job(self.client.logout)
-            except Exception as logout_err:
-                _LOGGER.debug("Logout failed after coordinator update: %s", logout_err)
 
     async def _import_today_hourly_data(self, yesterday_sums: tuple[float, float | None] | None = None) -> None:
         """Automatically import today's hourly data into statistics.
