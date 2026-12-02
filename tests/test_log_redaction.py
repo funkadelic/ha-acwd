@@ -13,7 +13,8 @@ from tests.test_acwd_api import _login_page_response, _update_state_response, _v
 
 PHONE = "XXXXXX9876"
 EMAIL = "t*****9@example.com"
-NEEDLES = (PHONE, EMAIL)
+# make_client() credentials must not leak either.
+NEEDLES = (PHONE, EMAIL, "user@example.com", "secret")
 
 
 def _resp(d, text=""):
