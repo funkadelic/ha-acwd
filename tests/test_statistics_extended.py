@@ -104,7 +104,7 @@ class TestHourlyEdgeCases:
         meter_number,
         pst_timezone,
     ):
-        """Float Unix timestamp in extended 48-hour search is converted to datetime."""
+        """Float Unix timestamp in the earlier search is converted to datetime."""
         statistic_id = f"acwd:{meter_number}_hourly_usage"
         date_dt = make_date_dt(date(2025, 12, 10), pst_timezone)
 
@@ -424,7 +424,7 @@ class TestQuarterHourlyStatistics:
         statistics = mock_async_add_external_statistics.call_args[0][2]
         assert statistics[0]["sum"] == pytest.approx(yesterday_sum + 5.0, rel=0.01)
 
-    async def test_extended_192_record_search_when_last_stat_is_from_today(
+    async def test_earlier_search_when_last_stat_is_from_today(
         self,
         mock_hass,
         mock_get_instance,
@@ -432,7 +432,7 @@ class TestQuarterHourlyStatistics:
         meter_number,
         pst_timezone,
     ):
-        """Extended 192-record search is triggered when last stat is from target date."""
+        """The earlier search runs when the last stat is from the target date."""
         statistic_id = f"acwd:{meter_number}_quarter_hourly_usage"
         date_dt = make_date_dt(date(2025, 12, 10), pst_timezone)
 
@@ -613,13 +613,13 @@ class TestQuarterHourlyStatistics:
         assert statistics[0]["sum"] == pytest.approx(0.0)
         assert statistics[1]["sum"] == pytest.approx(5.0)
 
-    async def test_baseline_sum_called_with_expected_args_including_extended_lookback(
+    async def test_baseline_sum_called_with_expected_args(
         self,
         mock_hass,
         meter_number,
         pst_timezone,
     ):
-        """hass, statistic_id, target and the 192-record extended lookback are forwarded."""
+        """hass, statistic_id and the local-midnight target are forwarded."""
         date_dt = make_date_dt(date(2025, 12, 10), pst_timezone)
         statistic_id = f"{DOMAIN}:{meter_number}_quarter_hourly_usage"
         expected_target = dt_util.as_utc(datetime(2025, 12, 10, tzinfo=pst_timezone))
@@ -636,7 +636,7 @@ class TestQuarterHourlyStatistics:
                 mock_hass, meter_number, [{"Hour": 0, "Minute": 0, "UsageValue": 1.0}], date_dt
             )
 
-        mock_baseline.assert_called_once_with(mock_hass, statistic_id, expected_target, extended_lookback=192)
+        mock_baseline.assert_called_once_with(mock_hass, statistic_id, expected_target)
 
 
 # ---------------------------------------------------------------------------

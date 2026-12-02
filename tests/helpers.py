@@ -72,6 +72,17 @@ def make_baseline_mock(statistic_id, start, sum_value):
     return Mock(return_value={statistic_id: [{"start": start, "sum": sum_value}]})
 
 
+def during_period_from(get_last_stats):
+    """Return a statistics_during_period stand-in serving get_last_stats rows oldest first."""
+
+    def _during(hass, _start, _end, statistic_ids, *_args):
+        (statistic_id,) = statistic_ids
+        rows = get_last_stats(hass, 10_000, statistic_id, True, {"sum"}).get(statistic_id, [])
+        return {statistic_id: list(reversed(rows))} if rows else {}
+
+    return _during
+
+
 @contextmanager
 def patch_statistics(mock_get_instance, mock_async_add_external_statistics, mock_get_last_stats, tz):
     """Common patches for statistics module tests."""
@@ -83,6 +94,10 @@ def patch_statistics(mock_get_instance, mock_async_add_external_statistics, mock
     with (
         patch("custom_components.acwd.statistics.get_instance", mock_get_instance),
         patch("custom_components.acwd.statistics.get_last_statistics", **last_stats_kwargs),
+        patch(
+            "custom_components.acwd.statistics.statistics_during_period",
+            side_effect=during_period_from(mock_get_last_stats),
+        ),
         patch(
             "custom_components.acwd.statistics.async_add_external_statistics",
             mock_async_add_external_statistics,
