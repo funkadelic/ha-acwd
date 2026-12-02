@@ -61,6 +61,7 @@ VALUE_XML_HTTP_REQUEST = "XMLHttpRequest"
 # Parser constants
 PARSER_HTML = "html.parser"
 FIELD_CSRF_TOKEN = "hdnCSRFToken"  # form field name, not a secret
+FIELD_LOGIN_PASSWORD = "txtpwd"  # password input on the portal login page
 PAGE_USAGE = "usages.aspx?type=WU"
 PAGE_AUTHENTICATION = "Authentication.aspx"
 VALUE_SESSION_EXPIRED = "SessionExpired"
@@ -683,11 +684,7 @@ class ACWDClient:
         return {name: value for name, value in jar.items() if name in SESSION_COOKIE_NAMES}
 
     def session_valid(self):
-        """Return True if the portal still treats the session as logged in.
-
-        Redirects are not followed: the logged-out redirect lands on a login page
-        that would look like success. Network errors propagate.
-        """
+        """True if the portal still serves the usage page rather than the login page; network errors propagate."""
         url = f"{self.base_url}{PAGE_USAGE}"
         try:
             response = self.session.get(url, timeout=HTTP_TIMEOUT, allow_redirects=False)
@@ -695,6 +692,9 @@ class ACWDClient:
             _LOGGER.warning(LOG_NETWORK_ERROR, url, e)
             raise
         if response.status_code == 200:
+            if BeautifulSoup(response.text, PARSER_HTML).find("input", {"id": FIELD_LOGIN_PASSWORD}):
+                _LOGGER.info("Session probe returned the login page; session expired")
+                return False
             return True
         if 300 <= response.status_code < 400:
             _LOGGER.info("Session probe redirected (status %s); session expired", response.status_code)

@@ -149,6 +149,13 @@ class TestSessionProbeAndCookies:
             assert client.session_valid() is False
         assert send.call_args.kwargs["allow_redirects"] is False
 
+    def test_session_valid_login_page_at_200_is_expired(self):
+        client = _make_client()
+        resp = _status_response(200)
+        resp.text = '<html><form id="form2"><input name="txtpwd" type="password" id="txtpwd"/></form></html>'
+        with patch.object(client.session, "send", return_value=resp):
+            assert client.session_valid() is False
+
     def test_session_valid_server_error_raises(self):
         client = _make_client()
         resp = _status_response(500, requests.HTTPError("boom"))
