@@ -1,5 +1,7 @@
 """Tests for config_flow.py - ACWD configuration flow."""
 
+import json
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -248,3 +250,12 @@ class TestConfigFlowAsyncStepUser:
 
         assert result["type"] == "form"
         assert result["errors"] == {"base": "cannot_connect"}
+
+
+def test_mfa_required_string_in_both_translation_files():
+    """Both translation files carry the same non-empty mfa_required error."""
+    base = Path(__file__).parent.parent / "custom_components" / "acwd"
+    names = ("strings.json", "translations/en.json")
+    texts = [json.loads((base / n).read_text())["config"]["error"]["mfa_required"] for n in names]
+    assert texts[0]
+    assert texts[0] == texts[1]
