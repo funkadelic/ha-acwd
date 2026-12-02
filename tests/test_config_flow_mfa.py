@@ -77,6 +77,47 @@ async def _to_code_step(hass, channel="email"):
     return result
 
 
+def _unchallenged_client(**overrides):
+    """A MagicMock client that logs in without a challenge."""
+    return _fake_client(login=MagicMock(return_value=True), **overrides)
+
+
+async def test_setup_unchallenged_creates_entry_from_one_submit(hass, mock_setup_entry):
+    """An unchallenged login creates the entry from the user step and keeps the session."""
+    client = _unchallenged_client()
+
+    with patch(CLIENT_PATH, return_value=client) as client_cls:
+        result = await _submit(hass, await _start(hass), USER_INPUT)
+        await hass.async_block_till_done()
+
+    client_cls.assert_called_once_with(USER_INPUT["username"], USER_INPUT["password"])
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == "ACWD - Test User"
+    assert result["data"] == {**USER_INPUT, "session_cookies": COOKIES}
+    assert result["result"].unique_id == "12345"
+    client.logout.assert_not_called()
+    client.send_code.assert_not_called()
+
+
+async def test_setup_unchallenged_title_falls_back_when_name_missing(hass):
+    """The title falls back to 'Water Usage' when the account has no name."""
+    with patch(CLIENT_PATH, return_value=_unchallenged_client(user_info={"AccountNumber": "12345"})):
+        result = await _submit(hass, await _start(hass), USER_INPUT)
+
+    assert result["title"] == "ACWD - Water Usage"
+
+
+async def test_setup_unchallenged_already_configured_aborts(hass):
+    """A second unchallenged setup of the same account aborts."""
+    MockConfigEntry(domain=DOMAIN, unique_id="12345", data=USER_INPUT).add_to_hass(hass)
+
+    with patch(CLIENT_PATH, return_value=_unchallenged_client()):
+        result = await _submit(hass, await _start(hass), USER_INPUT)
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+
+
 async def test_setup_challenged_end_to_end(hass, mock_setup_entry):
     """The real client goes user, channel, code and ends with an entry holding its cookies."""
     with (

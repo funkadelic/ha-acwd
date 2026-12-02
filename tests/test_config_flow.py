@@ -2,7 +2,7 @@
 
 import json
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 import requests
@@ -54,39 +54,6 @@ class TestConfigFlowAsyncStepUser:
         assert result["data_schema"] == STEP_USER_DATA_SCHEMA
         assert result["errors"] == {}
         assert result["description_placeholders"] == {}
-
-    async def test_successful_login(self, mock_hass):
-        """An unchallenged login creates the entry from one submit and keeps the session."""
-        flow = self._make_flow(mock_hass)
-        client = _client()
-
-        with (
-            patch("custom_components.acwd.config_flow.ACWDClient", return_value=client) as client_cls,
-            patch.object(flow, "async_set_unique_id", new_callable=AsyncMock) as mock_set_unique_id,
-            patch.object(flow, "_abort_if_unique_id_configured"),
-        ):
-            result = await flow.async_step_user(user_input=USER_INPUT)
-
-        client_cls.assert_called_once_with(USER_INPUT["username"], USER_INPUT["password"])
-        mock_set_unique_id.assert_called_once_with("12345")
-        assert result["type"] == "create_entry"
-        assert result["title"] == "ACWD - Test User"
-        assert result["data"] == {**USER_INPUT, "session_cookies": COOKIES}
-        client.logout.assert_not_called()
-
-    async def test_default_title_when_name_missing(self, mock_hass):
-        """The title falls back to 'Water Usage' when Name is absent."""
-        flow = self._make_flow(mock_hass)
-        client = _client(user_info={"AccountNumber": "12345"})
-
-        with (
-            patch("custom_components.acwd.config_flow.ACWDClient", return_value=client),
-            patch.object(flow, "async_set_unique_id", new_callable=AsyncMock),
-            patch.object(flow, "_abort_if_unique_id_configured"),
-        ):
-            result = await flow.async_step_user(user_input=USER_INPUT)
-
-        assert result["title"] == "ACWD - Water Usage"
 
     @pytest.mark.parametrize(
         ("client_kwargs", "error"),
