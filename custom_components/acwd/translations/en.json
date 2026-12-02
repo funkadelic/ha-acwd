@@ -11,7 +11,7 @@
       },
       "channel": {
         "title": "Get a verification code",
-        "description": "ACWD needs to confirm it is you. Choose where to send a one-time code: a text message to {masked_phone} or an email to {masked_email}.",
+        "description": "ACWD has enabled multi-factor authentication (MFA) on its accounts and requires a one-time code sent to your registered phone number or email. Choose where to send it: a text message to {masked_phone} or an email to {masked_email}.",
         "data": {
           "channel": "Send the code by"
         }
