@@ -399,7 +399,7 @@ class ACWDDataUpdateCoordinator(DataUpdateCoordinator):
             last_nonzero_hour = None
             last_nonzero_index = -1
             for i, record in enumerate(reversed(hourly_records)):
-                usage = record.get("UsageValue", 0)
+                usage = record.get("UsageValue") or 0
                 if usage > 0:
                     last_nonzero_hour = record.get("Hourly", "unknown")
                     last_nonzero_index = len(hourly_records) - 1 - i
