@@ -94,14 +94,15 @@ class TestKeepalive:
             caplog.at_level(logging.DEBUG, logger="custom_components.acwd"),
             patch("custom_components.acwd._RANDOM.uniform", return_value=15),
         ):
+            assert KEEPALIVE_RETRY_MINUTES == 2
             coordinator.async_schedule_keepalive()
             await _fire_after(hass, 16)  # fails, retry due in 2 minutes
-            await _fire_after(hass, KEEPALIVE_RETRY_MINUTES + 1)
+            await _fire_after(hass, 3)
             assert coordinator.client.session_valid.call_count == 2
             await _fire_after(hass, 10)  # the failed retry did not retry again
             assert coordinator.client.session_valid.call_count == 2
             await _fire_after(hass, 16)  # the normal cadence resumes, and this failure gets its own retry
-            await _fire_after(hass, KEEPALIVE_RETRY_MINUTES + 1)
+            await _fire_after(hass, 3)
             coordinator.async_cancel_keepalive()
         assert coordinator.client.session_valid.call_count == 4
         assert "Session keepalive failed: down" in caplog.text

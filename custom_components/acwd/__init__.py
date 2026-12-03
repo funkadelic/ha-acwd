@@ -306,7 +306,7 @@ class ACWDDataUpdateCoordinator(DataUpdateCoordinator):
     @callback
     def async_schedule_keepalive(self, minutes: float | None = None) -> None:
         """Probe the session again after a random 12 to 20 minutes, so the portal does not drop it between polls."""
-        delay = (minutes or _RANDOM.uniform(*KEEPALIVE_MINUTES)) * 60
+        delay = (_RANDOM.uniform(*KEEPALIVE_MINUTES) if minutes is None else minutes) * 60
         self._cancel_keepalive = async_call_later(self.hass, delay, self._async_keepalive)
 
     @callback
