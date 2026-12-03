@@ -40,6 +40,7 @@ UPDATE_INTERVAL = timedelta(hours=1)
 
 # The portal drops a session after about 27 idle minutes; touch it at a random point in this range
 KEEPALIVE_MINUTES = (12, 20)
+KEEPALIVE_RETRY_MINUTES = 2
 _RANDOM = random.SystemRandom()
 
 # Service names
@@ -280,6 +281,7 @@ class ACWDDataUpdateCoordinator(DataUpdateCoordinator):
         self._first_update = True
         self.client_lock = asyncio.Lock()
         self._cancel_keepalive = None
+        self._keepalive_retrying = False
 
         super().__init__(
             hass,
@@ -302,9 +304,9 @@ class ACWDDataUpdateCoordinator(DataUpdateCoordinator):
                 self._async_persist_session()
 
     @callback
-    def async_schedule_keepalive(self) -> None:
+    def async_schedule_keepalive(self, minutes: float | None = None) -> None:
         """Probe the session again after a random 12 to 20 minutes, so the portal does not drop it between polls."""
-        delay = _RANDOM.uniform(*KEEPALIVE_MINUTES) * 60
+        delay = (_RANDOM.uniform(*KEEPALIVE_MINUTES) if minutes is None else minutes) * 60
         self._cancel_keepalive = async_call_later(self.hass, delay, self._async_keepalive)
 
     @callback
@@ -317,13 +319,23 @@ class ACWDDataUpdateCoordinator(DataUpdateCoordinator):
     async def _async_keepalive(self, _now) -> None:
         """Touch the session without logging in; a busy lock means a poll or service is already using it."""
         self.async_schedule_keepalive()
+        retried, self._keepalive_retrying = self._keepalive_retrying, False
         if self.client_lock.locked() or not self.client.logged_in:
             return
         async with self.client_lock:
             try:
-                await _async_client_job(self.hass, self.client.session_valid)
+                alive = await _async_client_job(self.hass, self.client.session_valid)
             except Exception as err:  # the next poll reports real failures
                 _LOGGER.debug("Session keepalive failed: %s", err)
+                # Retry once soon, so one failed probe does not leave the session idle past the portal's cutoff.
+                if not retried and self._cancel_keepalive:
+                    self._keepalive_retrying = True
+                    self._cancel_keepalive()
+                    self.async_schedule_keepalive(KEEPALIVE_RETRY_MINUTES)
+                return
+            if not alive:
+                # Stop probing a dead session; the next poll logs in without probing it again.
+                self.client.logged_in = False
 
     @callback
     def _async_persist_session(self) -> None:
