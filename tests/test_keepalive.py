@@ -1,0 +1,125 @@
+"""Tests for the randomized session keepalive between polls."""
+
+import logging
+from datetime import timedelta
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+from homeassistant.util import dt as dt_util
+from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
+
+from custom_components.acwd import KEEPALIVE_MINUTES, ACWDDataUpdateCoordinator, async_setup_entry
+from custom_components.acwd.const import DOMAIN
+
+
+def _coordinator(hass, logged_in=True):
+    client = MagicMock()
+    client.logged_in = logged_in
+    entry = MockConfigEntry(domain=DOMAIN, data={"username": "u", "password": "p"})  # NOSONAR
+    return ACWDDataUpdateCoordinator(hass, client, entry)
+
+
+async def _fire_after(hass, minutes):
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=minutes))
+    await hass.async_block_till_done()
+
+
+@pytest.mark.asyncio
+class TestKeepalive:
+    """The keepalive touches the session at random 12 to 20 minute gaps and never logs in."""
+
+    async def test_delay_is_random_within_range(self, hass):
+        """Each keepalive is scheduled a random 12 to 20 minutes out."""
+        coordinator = _coordinator(hass)
+        with (
+            patch("custom_components.acwd.async_call_later") as call_later,
+            patch("custom_components.acwd._RANDOM.uniform", side_effect=[12.0, 19.5]) as uniform,
+        ):
+            coordinator.async_schedule_keepalive()
+            coordinator.async_schedule_keepalive()
+
+        assert KEEPALIVE_MINUTES == (12, 20)
+        uniform.assert_called_with(12, 20)
+        assert [c.args[1] for c in call_later.call_args_list] == [12 * 60, 19.5 * 60]
+
+    async def test_probes_session_and_reschedules(self, hass):
+        """When due, the session is probed once, nothing logs in, and the next keepalive is scheduled."""
+        coordinator = _coordinator(hass)
+        coordinator.async_schedule_keepalive()
+
+        await _fire_after(hass, 21)
+        coordinator.client.session_valid.assert_called_once()
+        coordinator.client.login.assert_not_called()
+
+        await _fire_after(hass, 42)
+        assert coordinator.client.session_valid.call_count == 2
+        coordinator.client.login.assert_not_called()
+        coordinator.async_cancel_keepalive()
+
+    async def test_skips_when_not_logged_in(self, hass):
+        """With no session there is nothing to keep alive."""
+        coordinator = _coordinator(hass, logged_in=False)
+        coordinator.async_schedule_keepalive()
+
+        await _fire_after(hass, 21)
+        coordinator.client.session_valid.assert_not_called()
+
+        coordinator.client.logged_in = True  # the skip re-armed the timer
+        await _fire_after(hass, 42)
+        coordinator.client.session_valid.assert_called_once()
+        coordinator.client.login.assert_not_called()
+        coordinator.async_cancel_keepalive()
+
+    async def test_skips_while_session_in_use(self, hass):
+        """A poll or service holding the lock is already using the session."""
+        coordinator = _coordinator(hass)
+        coordinator.async_schedule_keepalive()
+
+        async with coordinator.client_lock:
+            await _fire_after(hass, 21)
+            await _fire_after(hass, 42)
+        coordinator.client.session_valid.assert_not_called()
+
+        await _fire_after(hass, 63)  # still re-armed after two skips
+        coordinator.client.session_valid.assert_called_once()
+        coordinator.client.login.assert_not_called()
+        coordinator.async_cancel_keepalive()
+
+    async def test_probe_failure_is_swallowed(self, hass, caplog):
+        """A failed probe is logged and the keepalive keeps running."""
+        coordinator = _coordinator(hass)
+        coordinator.client.session_valid.side_effect = OSError("down")
+        coordinator.async_schedule_keepalive()
+
+        with caplog.at_level(logging.DEBUG, logger="custom_components.acwd"):
+            await _fire_after(hass, 21)
+            await _fire_after(hass, 42)
+        assert coordinator.client.session_valid.call_count == 2
+        assert "Session keepalive failed: down" in caplog.text
+        coordinator.async_cancel_keepalive()
+
+    async def test_cancel_stops_it_and_is_safe_twice(self, hass):
+        """Cancelled keepalives never fire; cancelling again does nothing."""
+        coordinator = _coordinator(hass)
+        coordinator.async_schedule_keepalive()
+        coordinator.async_cancel_keepalive()
+        coordinator.async_cancel_keepalive()
+
+        await _fire_after(hass, 21)
+        coordinator.client.session_valid.assert_not_called()
+
+    async def test_setup_starts_keepalive_and_unload_cancels_it(self, hass):
+        """Setup schedules the keepalive and registers its cancel for unload."""
+        entry = MagicMock()
+        entry.data = {"username": "u", "password": "p"}  # NOSONAR
+        with (
+            patch("custom_components.acwd.ACWDClient"),
+            patch("custom_components.acwd.ACWDDataUpdateCoordinator") as coord_cls,
+            patch.object(hass.config_entries, "async_forward_entry_setups", AsyncMock()),
+        ):
+            coord = coord_cls.return_value
+            coord.async_config_entry_first_refresh = AsyncMock()
+            await async_setup_entry(hass, entry)
+
+        coord.async_schedule_keepalive.assert_called_once()
+        entry.async_on_unload.assert_called_once_with(coord.async_cancel_keepalive)

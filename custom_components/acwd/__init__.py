@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import random
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import timedelta
@@ -15,6 +16,7 @@ from homeassistant.const import CONF_PASSWORD, CONF_USERNAME, Platform
 from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
@@ -35,6 +37,10 @@ PLATFORMS: list[Platform] = [Platform.SENSOR]
 
 # Update interval - check for new data every hour
 UPDATE_INTERVAL = timedelta(hours=1)
+
+# The portal drops a session after about 27 idle minutes; touch it at a random point in this range
+KEEPALIVE_MINUTES = (12, 20)
+_RANDOM = random.SystemRandom()
 
 # Service names
 SERVICE_IMPORT_HOURLY = "import_hourly_data"
@@ -239,6 +245,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await coordinator.async_config_entry_first_refresh()
 
     hass.data[DOMAIN][entry.entry_id] = coordinator
+    coordinator.async_schedule_keepalive()
+    entry.async_on_unload(coordinator.async_cancel_keepalive)
 
     # Set up platforms
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
@@ -270,6 +278,7 @@ class ACWDDataUpdateCoordinator(DataUpdateCoordinator):
         self._last_hourly_import_date = None
         self._first_update = True
         self.client_lock = asyncio.Lock()
+        self._cancel_keepalive = None
 
         super().__init__(
             hass,
@@ -290,6 +299,30 @@ class ACWDDataUpdateCoordinator(DataUpdateCoordinator):
                 yield self.client
             finally:
                 self._async_persist_session()
+
+    @callback
+    def async_schedule_keepalive(self) -> None:
+        """Probe the session again after a random 12 to 20 minutes, so the portal does not drop it between polls."""
+        delay = _RANDOM.uniform(*KEEPALIVE_MINUTES) * 60
+        self._cancel_keepalive = async_call_later(self.hass, delay, self._async_keepalive)
+
+    @callback
+    def async_cancel_keepalive(self) -> None:
+        """Stop the keepalive."""
+        if self._cancel_keepalive:
+            self._cancel_keepalive()
+            self._cancel_keepalive = None
+
+    async def _async_keepalive(self, _now) -> None:
+        """Touch the session without logging in; a busy lock means a poll or service is already using it."""
+        self.async_schedule_keepalive()
+        if self.client_lock.locked() or not self.client.logged_in:
+            return
+        async with self.client_lock:
+            try:
+                await _async_client_job(self.hass, self.client.session_valid)
+            except Exception as err:  # the next poll reports real failures
+                _LOGGER.debug("Session keepalive failed: %s", err)
 
     @callback
     def _async_persist_session(self) -> None:

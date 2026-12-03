@@ -1754,6 +1754,7 @@ class TestCoordinatorSessionEndToEnd:
         login.assert_not_called()
         assert get.call_args_list[0].kwargs["allow_redirects"] is False
         assert entry.data["session_cookies"] == {"ASP.NET_SessionId": "abc"}
+        coordinator.async_cancel_keepalive()
 
     async def test_first_refresh_challenged_raises_auth_failed(self, hass):
         """A challenged login fails setup as an auth error, not a retry."""
