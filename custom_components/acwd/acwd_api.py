@@ -3,10 +3,11 @@ ACWD Water Usage Scraper
 Logs into the ACWD portal and retrieves water usage data
 
 Exception handling patterns:
-- login(): returns False on auth/parse failures (ValueError, KeyError, TypeError,
+- login(): raises InvalidCredentials when the portal rejects the username or password;
+  returns False on other parse or response failures (ValueError, KeyError, TypeError,
   IndexError); raises on network errors (Timeout, ConnectionError) and HTTP errors
-  (HTTPError via raise_for_status). Callers use the bool return for auth flow;
-  network/HTTP exceptions propagate for infrastructure-level failure handling.
+  (HTTPError via raise_for_status). Network/HTTP exceptions propagate for
+  infrastructure-level failure handling.
   login() raises MfaRequired when the portal answers with the one-time-code challenge.
 - get_usage_data(): returns None on parse or data failures; raises RuntimeError if
   called before login(); raises on network errors from LoadWaterUsage. Callers check
@@ -580,7 +581,11 @@ class ACWDClient:
                 raise SessionExpired
             _LOGGER.warning("Verification code rejected")
             return False
-        if not self._parse_validate_response(response):
+        try:
+            verified = self._parse_validate_response(response)
+        except InvalidCredentials:
+            verified = False  # a rejection here means the challenged login is gone
+        if not verified:
             raise SessionExpired
         self.logged_in = True
         self._mfa_channel = None

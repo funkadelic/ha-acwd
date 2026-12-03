@@ -405,12 +405,14 @@ async def test_reauth_rejected_password_asks_for_new_password(hass):
 
 
 async def test_reauth_rejected_password_end_to_end(hass, mock_setup_entry):
-    """A real STATUS 0 rejection lands on the password step; the new password then reaches the code step."""
+    """A real STATUS 0 rejection lands on the password step; the new password then reaches the channel step."""
     entry = _reauth_entry(hass)
     rejections = iter([[{"STATUS": "0", "Message": "bad"}]])
+    passwords = []
 
     def post(url, **kwargs):
         if url.endswith("validateLogin"):
+            passwords.append(kwargs["json"]["password"])
             return _validate_login_response(next(rejections, CHALLENGE))
         return _code_login_post(url, **kwargs)
 
@@ -420,6 +422,8 @@ async def test_reauth_rejected_password_end_to_end(hass, mock_setup_entry):
 
         result = await _submit(hass, result, {"password": "newpass"})
         assert result["step_id"] == "channel"
+
+    assert passwords == [USER_INPUT["password"], "newpass"]
 
 
 async def test_reauth_password_kept_until_verified(hass, mock_setup_entry):

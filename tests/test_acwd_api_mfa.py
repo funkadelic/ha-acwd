@@ -490,8 +490,9 @@ class TestVerifyCode:
             _raw_resp(json_error=True),
             _raw_resp({"d": "not json"}),
             _json_resp([{"Other": "x"}]),
+            _json_resp([{"STATUS": "0", "Message": "x"}]),
         ],
-        ids=["non_200", "login_page_html", "non_json_d", "unparseable_success"],
+        ids=["non_200", "login_page_html", "non_json_d", "unparseable_success", "rejected_row"],
     )
     def test_verify_code_terminal_response_raises_session_expired(self, resp):
         client, post, get = _sent_client(resp)
