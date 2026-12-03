@@ -6,6 +6,7 @@ from datetime import datetime
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 from custom_components.acwd.acwd_api import ACWDClient
+from custom_components.acwd.statistics import _ensure_datetime
 
 
 def make_mock_hass():
@@ -73,11 +74,12 @@ def make_baseline_mock(statistic_id, start, sum_value):
 
 
 def during_period_from(get_last_stats):
-    """Return a statistics_during_period stand-in serving get_last_stats rows oldest first."""
+    """Return a statistics_during_period stand-in serving get_last_stats rows in [start, end), oldest first."""
 
-    def _during(hass, _start, _end, statistic_ids, *_args):
+    def _during(hass, start, end, statistic_ids, *_args):
         (statistic_id,) = statistic_ids
         rows = get_last_stats(hass, 10_000, statistic_id, True, {"sum"}).get(statistic_id, [])
+        rows = [r for r in rows if start <= _ensure_datetime(r["start"]) < end]
         return {statistic_id: list(reversed(rows))} if rows else {}
 
     return _during

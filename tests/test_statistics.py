@@ -13,7 +13,6 @@ from unittest.mock import Mock, patch
 import pytest
 
 from custom_components.acwd.statistics import (
-    BASELINE_LOOKBACK,
     _ensure_datetime,
     _find_baseline_in_stats,
     _get_baseline_sum,
@@ -411,7 +410,7 @@ class TestGetBaselineSum:
         mock_during.assert_called_once()
 
     async def test_earlier_search_queries_the_window_before_target(self, mock_hass, mock_get_instance, statistic_id):
-        """The earlier search asks for hourly sums from BASELINE_LOOKBACK before target up to target."""
+        """The earlier search asks for hourly sums from 30 days before target up to target."""
         target = datetime(2025, 12, 10, 8, 0, 0, tzinfo=UTC)
         mock_get_last_stats = Mock(return_value={statistic_id: [{"start": target + timedelta(hours=8), "sum": 900.0}]})
         mock_during = Mock(return_value={})
@@ -423,7 +422,7 @@ class TestGetBaselineSum:
         ):
             await _get_baseline_sum(mock_hass, statistic_id, target)
 
-        mock_during.assert_called_once_with(mock_hass, target - BASELINE_LOOKBACK, target, {statistic_id}, "hour", None, {"sum"})
+        mock_during.assert_called_once_with(mock_hass, target - timedelta(days=30), target, {statistic_id}, "hour", None, {"sum"})
         assert mock_get_instance.call_count == 2
 
     async def test_backfill_continues_from_day_before_when_newer_days_exist(self, mock_hass, mock_get_instance, statistic_id):
