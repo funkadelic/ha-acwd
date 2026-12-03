@@ -208,14 +208,14 @@ data:
 
 ### Repairs says your authentication has expired
 
-ACWD asks for a one-time verification code every time the integration signs in. The integration keeps its session open between updates, so you only need a new code when that session ends, for example after Home Assistant has been off for a while.
+ACWD asks for a one-time verification code when the integration signs in. The integration keeps its session open between updates, so you only need a new code when that session ends, for example after Home Assistant has been off for a while.
 
 1. Open the card in **Settings → Repairs** (or the notice on the ACWD Water Usage integration)
 2. Click **"Submit"**. If your ACWD password changed, enter the new one when asked
-3. Choose whether ACWD sends the code by text or email
+3. If asked, choose whether ACWD sends the code by text or email
 4. Enter the code. If you mistype it, enter it again. If it expires, you are taken back to the first screen to request a new one
 
-Imports resume right away, and today's and yesterday's hours are filled in. To fill in older days, use the `acwd.import_hourly_data` service.
+Imports resume right away, filling in yesterday's hours and the hours ACWD has released so far today. To fill in older days, use the `acwd.import_hourly_data` service.
 
 ### No data showing
 
