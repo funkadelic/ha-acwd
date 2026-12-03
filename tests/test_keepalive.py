@@ -8,7 +8,7 @@ import pytest
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
 
-from custom_components.acwd import KEEPALIVE_MINUTES, ACWDDataUpdateCoordinator, async_setup_entry
+from custom_components.acwd import KEEPALIVE_MINUTES, KEEPALIVE_RETRY_MINUTES, ACWDDataUpdateCoordinator, async_setup_entry
 from custom_components.acwd.const import DOMAIN
 
 
@@ -85,17 +85,53 @@ class TestKeepalive:
         coordinator.client.login.assert_not_called()
         coordinator.async_cancel_keepalive()
 
-    async def test_probe_failure_is_swallowed(self, hass, caplog):
-        """A failed probe is logged and the keepalive keeps running."""
+    async def test_probe_failure_retries_once_soon(self, hass, caplog):
+        """A failed probe is logged and retried once a few minutes later, then the normal cadence resumes."""
         coordinator = _coordinator(hass)
         coordinator.client.session_valid.side_effect = OSError("down")
+
+        with (
+            caplog.at_level(logging.DEBUG, logger="custom_components.acwd"),
+            patch("custom_components.acwd._RANDOM.uniform", return_value=15),
+        ):
+            coordinator.async_schedule_keepalive()
+            await _fire_after(hass, 16)  # fails, retry due in 2 minutes
+            await _fire_after(hass, KEEPALIVE_RETRY_MINUTES + 1)
+            assert coordinator.client.session_valid.call_count == 2
+            await _fire_after(hass, 10)  # the failed retry did not retry again
+            assert coordinator.client.session_valid.call_count == 2
+            await _fire_after(hass, 16)  # the normal cadence resumes, and this failure gets its own retry
+            await _fire_after(hass, KEEPALIVE_RETRY_MINUTES + 1)
+            coordinator.async_cancel_keepalive()
+        assert coordinator.client.session_valid.call_count == 4
+        assert "Session keepalive failed: down" in caplog.text
+        coordinator.client.login.assert_not_called()
+
+    async def test_failure_after_unload_does_not_rearm(self, hass):
+        """A probe that fails after the keepalive was cancelled schedules nothing."""
+        coordinator = _coordinator(hass)
+
+        def fail():
+            coordinator.async_cancel_keepalive()
+            raise OSError("down")
+
+        coordinator.client.session_valid.side_effect = fail
+        coordinator.async_schedule_keepalive()
+        await _fire_after(hass, 21)
+        await _fire_after(hass, 60)
+        coordinator.client.session_valid.assert_called_once()
+
+    async def test_expired_session_stops_probing(self, hass):
+        """Once a probe finds the session expired, later keepalives skip until a poll logs in again."""
+        coordinator = _coordinator(hass)
+        coordinator.client.session_valid.return_value = False
         coordinator.async_schedule_keepalive()
 
-        with caplog.at_level(logging.DEBUG, logger="custom_components.acwd"):
-            await _fire_after(hass, 21)
-            await _fire_after(hass, 42)
-        assert coordinator.client.session_valid.call_count == 2
-        assert "Session keepalive failed: down" in caplog.text
+        await _fire_after(hass, 21)
+        assert coordinator.client.logged_in is False
+        await _fire_after(hass, 42)
+        coordinator.client.session_valid.assert_called_once()
+        coordinator.client.login.assert_not_called()
         coordinator.async_cancel_keepalive()
 
     async def test_cancel_stops_it_and_is_safe_twice(self, hass):
