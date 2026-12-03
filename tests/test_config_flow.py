@@ -2,116 +2,31 @@
 
 import json
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 import requests
 
-from custom_components.acwd.acwd_api import MfaRequired
-from custom_components.acwd.config_flow import (
-    STEP_USER_DATA_SCHEMA,
-    CannotConnect,
-    ConfigFlow,
-    InvalidAuth,
-    validate_input,
-)
+from custom_components.acwd.config_flow import STEP_USER_DATA_SCHEMA, ConfigFlow
+from custom_components.acwd.const import MFA_CHANNEL_MASKED_ATTR, MFA_CHANNEL_OPTIONS
 from tests.test_acwd_api import _login_page_response, _update_state_response, _validate_login_response
 
 # -- Fixtures ----------------------------------------------------------------
 
 
 USER_INPUT = {"username": "testuser", "password": "testpass"}  # NOSONAR
+COOKIES = {"ASP.NET_SessionId": "abc"}
 
 
-# -- validate_input tests ----------------------------------------------------
-
-
-@pytest.mark.unit
-@pytest.mark.asyncio
-class TestValidateInput:
-    """Tests for the validate_input function."""
-
-    async def test_validate_input_success(self, mock_hass):
-        """Verify successful login returns account info."""
-        mock_client = MagicMock()
-        mock_client.login.return_value = True
-        mock_client.user_info = {"Name": "Test User", "AccountNumber": "12345"}
-        mock_client.logout.return_value = None
-
-        with patch(
-            "custom_components.acwd.config_flow.ACWDClient",
-            return_value=mock_client,
-        ) as mock_client_cls:
-            result = await validate_input(mock_hass, USER_INPUT)
-
-        mock_client_cls.assert_called_once_with(USER_INPUT["username"], USER_INPUT["password"])
-        assert result["title"] == "ACWD - Test User"
-        assert result["account_number"] == "12345"
-        assert result["account_name"] == "Test User"
-
-    async def test_validate_input_default_title_when_name_missing(self, mock_hass):
-        """Verify title falls back to 'Water Usage' when Name is absent."""
-        mock_client = MagicMock()
-        mock_client.login.return_value = True
-        mock_client.user_info = {"AccountNumber": "12345"}
-        mock_client.logout.return_value = None
-
-        with patch(
-            "custom_components.acwd.config_flow.ACWDClient",
-            return_value=mock_client,
-        ):
-            result = await validate_input(mock_hass, USER_INPUT)
-
-        assert result["title"] == "ACWD - Water Usage"
-        assert result["account_name"] is None
-
-    async def test_validate_input_missing_account_number(self, mock_hass):
-        """Verify CannotConnect raised when AccountNumber is missing from user_info."""
-        mock_client = MagicMock()
-        mock_client.login.return_value = True
-        mock_client.user_info = {"Name": "Test User"}
-        mock_client.logout.return_value = None
-
-        with (
-            patch(
-                "custom_components.acwd.config_flow.ACWDClient",
-                return_value=mock_client,
-            ),
-            pytest.raises(CannotConnect) as exc_info,
-        ):
-            await validate_input(mock_hass, USER_INPUT)
-
-        assert str(exc_info.value) == "Unable to retrieve account number"
-
-    async def test_validate_input_invalid_auth(self, mock_hass):
-        """Verify failed login raises InvalidAuth."""
-        mock_client = MagicMock()
-        mock_client.login.return_value = False
-
-        with (
-            patch(
-                "custom_components.acwd.config_flow.ACWDClient",
-                return_value=mock_client,
-            ),
-            pytest.raises(InvalidAuth),
-        ):
-            await validate_input(mock_hass, USER_INPUT)
-
-
-@pytest.mark.unit
-@pytest.mark.asyncio
-async def test_validate_input_propagates_mfa_required(mock_hass):
-    """MfaRequired from login escapes validate_input and no logout is attempted."""
-    mock_client = MagicMock()
-    mock_client.login.side_effect = MfaRequired("XXXXXX9876", None)
-
-    with (
-        patch("custom_components.acwd.config_flow.ACWDClient", return_value=mock_client),
-        pytest.raises(MfaRequired),
-    ):
-        await validate_input(mock_hass, USER_INPUT)
-
-    mock_client.logout.assert_not_called()
+def _client(**overrides):
+    """A MagicMock client that logs in without a challenge."""
+    client = MagicMock()
+    client.login.return_value = True
+    client.user_info = {"Name": "Test User", "AccountNumber": "12345"}
+    client.session_cookies = COOKIES
+    for name, value in overrides.items():
+        setattr(client, name, value)
+    return client
 
 
 # -- ConfigFlow.async_step_user tests ----------------------------------------
@@ -140,49 +55,29 @@ class TestConfigFlowAsyncStepUser:
         assert result["errors"] == {}
         assert result["description_placeholders"] == {}
 
-    async def test_successful_login(self, mock_hass):
-        """Verify create_entry on successful validation."""
+    @pytest.mark.parametrize(
+        ("client_kwargs", "error"),
+        [
+            ({"user_info": {"Name": "Test User"}}, "cannot_connect"),
+            ({"login": MagicMock(return_value=False)}, "invalid_auth"),
+            ({"login": MagicMock(side_effect=RuntimeError("boom"))}, "unknown"),
+            ({"login": MagicMock(side_effect=requests.Timeout("timed out"))}, "cannot_connect"),
+            ({"login": MagicMock(side_effect=requests.ConnectionError("refused"))}, "cannot_connect"),
+        ],
+    )
+    async def test_login_failures_show_user_form(self, mock_hass, client_kwargs, error):
+        """Each login failure re-shows the user form with its error."""
         flow = self._make_flow(mock_hass)
 
-        info = {
-            "title": "ACWD - Test User",
-            "account_number": "12345",
-            "account_name": "Test User",
-        }
-
-        with (
-            patch(
-                "custom_components.acwd.config_flow.validate_input",
-                new_callable=AsyncMock,
-                return_value=info,
-            ) as mock_validate,
-            patch.object(flow, "async_set_unique_id", new_callable=AsyncMock) as mock_set_unique_id,
-            patch.object(flow, "_abort_if_unique_id_configured"),
-        ):
-            result = await flow.async_step_user(user_input=USER_INPUT)
-
-        mock_validate.assert_called_once_with(mock_hass, USER_INPUT)
-        mock_set_unique_id.assert_called_once_with("12345")
-        assert result["type"] == "create_entry"
-        assert result["title"] == "ACWD - Test User"
-        assert result["data"] == USER_INPUT
-
-    async def test_invalid_auth(self, mock_hass):
-        """Verify invalid_auth error on InvalidAuth."""
-        flow = self._make_flow(mock_hass)
-
-        with patch(
-            "custom_components.acwd.config_flow.validate_input",
-            new_callable=AsyncMock,
-            side_effect=InvalidAuth,
-        ):
+        with patch("custom_components.acwd.config_flow.ACWDClient", return_value=_client(**client_kwargs)):
             result = await flow.async_step_user(user_input=USER_INPUT)
 
         assert result["type"] == "form"
-        assert result["errors"] == {"base": "invalid_auth"}
+        assert result["step_id"] == "user"
+        assert result["errors"] == {"base": error}
 
-    async def test_challenged_login_shows_mfa_required(self, mock_hass):
-        """A challenged validateLogin reaches the form as mfa_required via the real client."""
+    async def test_challenged_login_shows_channel_step(self, mock_hass):
+        """A challenged validateLogin reaches the channel step via the real client."""
         flow = self._make_flow(mock_hass)
         challenge = {"Table": [{"MaskedPhone": "XXXXXX9876", "MaskedEmail": "t*****9@example.com"}]}
         session = MagicMock()
@@ -193,70 +88,43 @@ class TestConfigFlowAsyncStepUser:
             result = await flow.async_step_user(user_input=USER_INPUT)
 
         assert result["type"] == "form"
-        assert result["errors"] == {"base": "mfa_required"}
-
-    async def test_cannot_connect(self, mock_hass):
-        """Verify cannot_connect error on CannotConnect."""
-        flow = self._make_flow(mock_hass)
-
-        with patch(
-            "custom_components.acwd.config_flow.validate_input",
-            new_callable=AsyncMock,
-            side_effect=CannotConnect,
-        ):
-            result = await flow.async_step_user(user_input=USER_INPUT)
-
-        assert result["type"] == "form"
-        assert result["errors"] == {"base": "cannot_connect"}
-
-    async def test_unknown_error(self, mock_hass):
-        """Verify unknown error on generic Exception."""
-        flow = self._make_flow(mock_hass)
-
-        with patch(
-            "custom_components.acwd.config_flow.validate_input",
-            new_callable=AsyncMock,
-            side_effect=RuntimeError("boom"),
-        ):
-            result = await flow.async_step_user(user_input=USER_INPUT)
-
-        assert result["type"] == "form"
-        assert result["errors"] == {"base": "unknown"}
-
-    async def test_form_connection_timeout(self, mock_hass):
-        """Verify cannot_connect error when requests.Timeout is raised."""
-        flow = self._make_flow(mock_hass)
-
-        with patch(
-            "custom_components.acwd.config_flow.validate_input",
-            new_callable=AsyncMock,
-            side_effect=requests.Timeout("timed out"),
-        ):
-            result = await flow.async_step_user(user_input=USER_INPUT)
-
-        assert result["type"] == "form"
-        assert result["errors"] == {"base": "cannot_connect"}
-
-    async def test_form_connection_error(self, mock_hass):
-        """Verify cannot_connect error when requests.ConnectionError is raised."""
-        flow = self._make_flow(mock_hass)
-
-        with patch(
-            "custom_components.acwd.config_flow.validate_input",
-            new_callable=AsyncMock,
-            side_effect=requests.ConnectionError("connection refused"),
-        ):
-            result = await flow.async_step_user(user_input=USER_INPUT)
-
-        assert result["type"] == "form"
-        assert result["errors"] == {"base": "cannot_connect"}
+        assert result["step_id"] == "channel"
 
 
-def test_mfa_required_string_in_both_translation_files():
-    """Both translation files carry the same non-empty mfa_required error."""
+def _strings(name):
     base = Path(__file__).parent.parent / "custom_components" / "acwd"
-    names = ("strings.json", "translations/en.json")
-    texts = [json.loads((base / n).read_text())["config"]["error"]["mfa_required"] for n in names]
-    assert isinstance(texts[0], str)
-    assert texts[0]
-    assert texts[0] == texts[1]
+    return json.loads((base / name).read_text())
+
+
+def _leaves(node):
+    if isinstance(node, dict):
+        for value in node.values():
+            yield from _leaves(value)
+    else:
+        yield node
+
+
+def test_translation_files_match():
+    """Both files carry identical, complete config and selector blocks."""
+    strings = _strings("strings.json")
+    english = _strings("translations/en.json")
+    assert strings["config"] == english["config"]
+    assert strings["selector"] == english["selector"]
+
+    config = strings["config"]
+    assert set(config["step"]) == {"user", "channel", "code", "reauth_confirm", "reauth_password"}
+    assert set(config["error"]) == {
+        "cannot_connect",
+        "invalid_auth",
+        "unknown",
+        "invalid_code",
+        "code_expired",
+        "code_not_sent",
+        "password_rejected",
+    }
+    assert set(config["abort"]) == {"already_configured", "no_code_channel", "reauth_successful", "unique_id_mismatch"}
+    assert set(strings["selector"]["channel"]["options"]) == set(MFA_CHANNEL_OPTIONS)
+    assert set(MFA_CHANNEL_MASKED_ATTR) == set(MFA_CHANNEL_OPTIONS)
+    for text in (*_leaves(config), *_leaves(strings["selector"])):
+        assert isinstance(text, str)
+        assert text
