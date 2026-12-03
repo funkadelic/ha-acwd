@@ -23,6 +23,13 @@ def make_mock_hass():
     return hass
 
 
+def load_coordinators(hass, coordinators):
+    """Make hass report these {entry_id: coordinator} pairs as loaded entries, as services look them up."""
+    hass.config_entries.async_loaded_entries = Mock(
+        return_value=[MagicMock(entry_id=entry_id, runtime_data=coordinator) for entry_id, coordinator in coordinators.items()]
+    )
+
+
 def make_mock_entry(entry_id="test_entry_id"):
     """Return a MagicMock config entry."""
     entry = MagicMock()

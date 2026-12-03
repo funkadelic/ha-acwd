@@ -13,6 +13,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 import requests
 
+from tests.helpers import load_coordinators as _load_coordinators
 from tests.helpers import make_client as _make_client
 from tests.helpers import make_logged_in_client as _make_logged_in_client
 from tests.helpers import make_mock_coordinator as _make_mock_coordinator
@@ -86,12 +87,11 @@ def _post_failing_first(error):
 
 def _setup_service_handler_mocks():
     """Return (hass, entry, coordinator) wired together for service handler tests."""
-    from custom_components.acwd import DOMAIN
 
     hass = _make_mock_hass()
     entry = _make_mock_entry()
     coordinator = _make_mock_coordinator(entry)
-    hass.data[DOMAIN] = {entry.entry_id: coordinator}
+    _load_coordinators(hass, {entry.entry_id: coordinator})
     return hass, entry, coordinator
 
 

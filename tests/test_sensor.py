@@ -313,7 +313,7 @@ class TestAsyncSetupEntry:
     async def test_async_setup_entry(self, mock_coordinator, mock_config_entry):
         """Verify async_setup_entry creates and adds 5 sensor entities."""
         mock_hass = MagicMock()
-        mock_hass.data = {"acwd": {mock_config_entry.entry_id: mock_coordinator}}
+        mock_config_entry.runtime_data = mock_coordinator
         mock_add_entities = MagicMock()
 
         with patch("custom_components.acwd.sensor._migrate_unknown_account_ids") as mock_migrate:
@@ -336,7 +336,7 @@ class TestAsyncSetupEntry:
         """An entry with no unique_id has no real account ID to migrate to."""
         mock_config_entry.unique_id = None
         mock_hass = MagicMock()
-        mock_hass.data = {"acwd": {mock_config_entry.entry_id: mock_coordinator}}
+        mock_config_entry.runtime_data = mock_coordinator
 
         with patch("custom_components.acwd.sensor._migrate_unknown_account_ids") as mock_migrate:
             await async_setup_entry(mock_hass, mock_config_entry, MagicMock())

@@ -13,26 +13,26 @@ from homeassistant.const import UnitOfVolume
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN, HCF_TO_GALLONS
+from .coordinator import ACWDConfigEntry
+from .entity import UNKNOWN_ACCOUNT_ID, UNKNOWN_DEVICE_ID, ACWDEntity
 
 _LOGGER = logging.getLogger(__name__)
 
-# Fallbacks when the config entry has no unique_id; older versions also used them when user_info was empty.
-UNKNOWN_ACCOUNT_ID = "unknown"
-UNKNOWN_DEVICE_ID = "Unknown"
+
+# Coordinator-driven: entities never poll, so updates need no limit
+PARALLEL_UPDATES = 0
 
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    config_entry: ConfigEntry,
+    config_entry: ACWDConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up ACWD sensors based on a config entry."""
-    coordinator = hass.data[DOMAIN][config_entry.entry_id]
+    coordinator = config_entry.runtime_data
 
     if config_entry.unique_id:
         _migrate_unknown_account_ids(hass, config_entry, config_entry.unique_id)
@@ -89,27 +89,8 @@ def _rounded(value, divisor=None):
     return round(value / divisor if divisor else value, 2)
 
 
-class ACWDSensorBase(CoordinatorEntity, SensorEntity):
+class ACWDSensorBase(ACWDEntity, SensorEntity):
     """Base class for ACWD sensors."""
-
-    def __init__(self, coordinator, config_entry):
-        """Initialize the sensor."""
-        super().__init__(coordinator)
-        self._config_entry = config_entry
-        self._attr_has_entity_name = True
-
-        # The config entry's unique_id is the account number. client.user_info is cleared on logout,
-        # which runs before the sensors are created.
-        account_number = config_entry.unique_id
-        self._account_id = account_number or UNKNOWN_ACCOUNT_ID
-
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, account_number or UNKNOWN_DEVICE_ID)},
-            name=config_entry.title,
-            manufacturer="Alameda County Water District",
-            model="Water Meter",
-            configuration_url="https://portal.acwd.org/portal/",
-        )
 
 
 class ACWDCurrentUsageSensor(ACWDSensorBase):
@@ -125,7 +106,7 @@ class ACWDCurrentUsageSensor(ACWDSensorBase):
     _attr_suggested_display_precision = 0
 
     def __init__(self, coordinator, config_entry):
-        """Initialize the sensor."""
+        """Initialize the entity."""
         super().__init__(coordinator, config_entry)
         self._attr_unique_id = f"{self._account_id}_current_usage"
         self._attr_name = "Current Billing Cycle Usage"
@@ -179,7 +160,7 @@ class ACWDCurrentCycleSensor(ACWDSensorBase):
     _attr_icon = "mdi:water"
 
     def __init__(self, coordinator, config_entry):
-        """Initialize the sensor."""
+        """Initialize the entity."""
         super().__init__(coordinator, config_entry)
         self._attr_unique_id = f"{self._account_id}_current_cycle_projected"
         self._attr_name = "Current Billing Cycle Projected"
@@ -207,7 +188,7 @@ class ACWDLastBillingCycleSensor(ACWDSensorBase):
     _attr_icon = "mdi:water-check"
 
     def __init__(self, coordinator, config_entry):
-        """Initialize the sensor."""
+        """Initialize the entity."""
         super().__init__(coordinator, config_entry)
         self._attr_unique_id = f"{self._account_id}_last_billing_cycle"
         self._attr_name = "Last Billing Cycle Usage"
@@ -261,7 +242,7 @@ class ACWDAverageSensor(ACWDSensorBase):
     _attr_icon = "mdi:chart-line"
 
     def __init__(self, coordinator, config_entry):
-        """Initialize the sensor."""
+        """Initialize the entity."""
         super().__init__(coordinator, config_entry)
         self._attr_unique_id = f"{self._account_id}_average_usage"
         self._attr_name = "Average Usage"
@@ -289,7 +270,7 @@ class ACWDHighestSensor(ACWDSensorBase):
     _attr_icon = "mdi:arrow-up-bold"
 
     def __init__(self, coordinator, config_entry):
-        """Initialize the sensor."""
+        """Initialize the entity."""
         super().__init__(coordinator, config_entry)
         self._attr_unique_id = f"{self._account_id}_highest_usage"
         self._attr_name = "Highest Usage Ever"
