@@ -410,7 +410,7 @@ class TestGetUsageDataRequestPayloads:
             "X-Requested-With": "XMLHttpRequest",
             "Referer": f"{client.base_url}usages.aspx?type=WU",
             "isajax": "1",
-            "csrftoken": "csrf_xyz",
+            "csrftoken": "usage-token",
         }
         assert kwargs["json"] == {
             "Type": "G",
@@ -426,7 +426,7 @@ class TestGetUsageDataRequestPayloads:
             "isNoDashboard": True,
         }
 
-    def test_daily_mode_full_payload_with_dates_and_no_csrf_header(self):
+    def test_daily_mode_full_payload_with_dates_and_fresh_csrf_header(self):
         client = _make_logged_in_client(meter_cached=True)
         client.csrf_token = None
         usage_page = _usage_page_response()
@@ -445,7 +445,7 @@ class TestGetUsageDataRequestPayloads:
             client.get_usage_data(mode="D", date_from="12/01/2025", date_to="12/05/2025", hourly_type="Q")
 
         _url, kwargs = captured[0]
-        assert "csrftoken" not in kwargs["headers"]
+        assert kwargs["headers"]["csrftoken"] == "usage-token"
         assert kwargs["json"] == {
             "Type": "G",
             "Mode": "D",
@@ -546,5 +546,5 @@ class TestGetUsageDataRequestPayloads:
             "X-Requested-With": "XMLHttpRequest",
             "Referer": f"{client.base_url}usages.aspx?type=WU",
             "isajax": "1",
-            "csrftoken": "csrf_disc",
+            "csrftoken": "usage-token",
         }

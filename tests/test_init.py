@@ -586,7 +586,7 @@ class TestHandleImportHourlyErrors:
         mock_client.get_usage_data.return_value = {"objUsageGenerationResultSetTwo": []}
         mock_client.meter_number = "230057301"
 
-        with pytest.raises(HomeAssistantError, match="No hourly data available"):
+        with pytest.raises(HomeAssistantError, match="No usage records available"):
             await handle_import_hourly(call)
 
 
@@ -685,7 +685,7 @@ class TestHandleImportDailyErrors:
         mock_client.meter_number = "12345"
         mock_client.get_usage_data.return_value = {"objUsageGenerationResultSetTwo": []}
 
-        with pytest.raises(HomeAssistantError, match="No daily data available"):
+        with pytest.raises(HomeAssistantError, match="No usage records available"):
             await handle_import_daily(call)
 
 

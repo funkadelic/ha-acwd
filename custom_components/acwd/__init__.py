@@ -117,6 +117,23 @@ async def _async_client_job(hass: HomeAssistant, func, *args):
         raise
 
 
+class _NoUsageData(HomeAssistantError):
+    """A usage fetch came back with nothing to import; the message says what was missing."""
+
+
+async def _async_fetch_records(hass: HomeAssistant, client: ACWDClient, what, *args) -> tuple[str, list]:
+    """Fetch client.get_usage_data(*args) and return (meter_number, records), or raise _NoUsageData."""
+    data = await _async_client_job(hass, client.get_usage_data, *args)
+    if not data:
+        raise _NoUsageData(f"No data returned for {what}")
+    if not client.meter_number:
+        raise _NoUsageData("Meter number not available")
+    records = data.get("objUsageGenerationResultSetTwo", [])
+    if not records:
+        raise _NoUsageData(f"No usage records available for {what}")
+    return client.meter_number, records
+
+
 async def handle_import_hourly(call: ServiceCall) -> None:
     """Handle the import_hourly_data service call."""
     hass = call.hass
@@ -141,31 +158,8 @@ async def handle_import_hourly(call: ServiceCall) -> None:
             # Format date for API
             date_str = date.strftime(DATE_FORMAT_SLASH_MDY)
 
-            # Fetch hourly data
             hourly_type = "Q" if granularity == "quarter_hourly" else "H"
-            data = await _async_client_job(
-                hass,
-                client.get_usage_data,
-                "H",  # mode
-                None,  # date_from
-                None,  # date_to
-                date_str,  # str_date
-                hourly_type,  # hourly_type
-            )
-
-            if not data:
-                raise HomeAssistantError(f"No data returned for {date}")
-
-            # Get meter number from client
-            meter_number = client.meter_number
-            if not meter_number:
-                raise HomeAssistantError("Meter number not available")
-
-            # Extract hourly records
-            hourly_records = data.get("objUsageGenerationResultSetTwo", [])
-
-            if not hourly_records:
-                raise HomeAssistantError(f"No hourly data available for {date}")
+            meter_number, hourly_records = await _async_fetch_records(hass, client, date, "H", None, None, date_str, hourly_type)
 
             # Import into statistics
             date_dt = local_midnight(date)  # timezone-aware to prevent UTC baseline bugs
@@ -211,28 +205,9 @@ async def handle_import_daily(call: ServiceCall) -> None:
             start_str = start_date.strftime(DATE_FORMAT_SLASH_MDY)
             end_str = end_date.strftime(DATE_FORMAT_SLASH_MDY)
 
-            # Fetch daily data (also triggers meter discovery)
-            data = await _async_client_job(
-                hass,
-                client.get_usage_data,
-                "D",  # mode
-                start_str,  # date_from
-                end_str,  # date_to
+            meter_number, daily_records = await _async_fetch_records(
+                hass, client, f"{start_date} to {end_date}", "D", start_str, end_str
             )
-
-            if not data:
-                raise HomeAssistantError(f"No data returned for {start_date} to {end_date}")
-
-            # Get meter number from client (populated by get_usage_data -> _discover_meter)
-            meter_number = client.meter_number
-            if not meter_number:
-                raise HomeAssistantError("Meter number not available")
-
-            # Extract daily records
-            daily_records = data.get("objUsageGenerationResultSetTwo", [])
-
-            if not daily_records:
-                raise HomeAssistantError("No daily data available for date range")
 
             # Import into statistics
             await async_import_daily_statistics(hass, meter_number, daily_records)
@@ -375,32 +350,12 @@ class ACWDDataUpdateCoordinator(DataUpdateCoordinator):
             # Format date for API
             date_str = today.strftime(DATE_FORMAT_SLASH_MDY)
 
-            # Fetch hourly data (already logged in)
-            data = await _async_client_job(
-                self.hass,
-                self.client.get_usage_data,
-                "H",  # mode
-                None,  # date_from
-                None,  # date_to
-                date_str,  # str_date
-                "H",  # hourly_type (hourly, not quarter-hourly)
-            )
-
-            if not data:
-                _LOGGER.debug("No hourly data returned for %s", today)
-                return
-
-            # Get meter number from client
-            meter_number = self.client.meter_number
-            if not meter_number:
-                _LOGGER.debug("Meter number not available for hourly import")
-                return
-
-            # Extract hourly records
-            hourly_records = data.get("objUsageGenerationResultSetTwo", [])
-
-            if not hourly_records:
-                _LOGGER.debug("No hourly records available for %s", today)
+            try:
+                meter_number, hourly_records = await _async_fetch_records(
+                    self.hass, self.client, today, "H", None, None, date_str, "H"
+                )
+            except _NoUsageData as err:
+                _LOGGER.debug("Skipping hourly import: %s", err)
                 return
 
             # Find last hour with usage > 0 to determine actual data availability
@@ -460,32 +415,12 @@ class ACWDDataUpdateCoordinator(DataUpdateCoordinator):
             # Format date for API
             date_str = yesterday.strftime(DATE_FORMAT_SLASH_MDY)
 
-            # Fetch hourly data (already logged in)
-            data = await _async_client_job(
-                self.hass,
-                self.client.get_usage_data,
-                "H",  # mode
-                None,  # date_from
-                None,  # date_to
-                date_str,  # str_date
-                "H",  # hourly_type (hourly, not quarter-hourly)
-            )
-
-            if not data:
-                _LOGGER.debug("No hourly data returned for %s", yesterday)
-                return
-
-            # Get meter number from client
-            meter_number = self.client.meter_number
-            if not meter_number:
-                _LOGGER.debug("Meter number not available for hourly import")
-                return
-
-            # Extract hourly records
-            hourly_records = data.get("objUsageGenerationResultSetTwo", [])
-
-            if not hourly_records:
-                _LOGGER.debug("No hourly records available for %s", yesterday)
+            try:
+                meter_number, hourly_records = await _async_fetch_records(
+                    self.hass, self.client, yesterday, "H", None, None, date_str, "H"
+                )
+            except _NoUsageData as err:
+                _LOGGER.debug("Skipping hourly import: %s", err)
                 return
 
             # Import into statistics (duplicates are automatically handled)

@@ -84,10 +84,10 @@ def _make_get_dispatcher(*responses):
 
 
 def _usage_page_response():
-    """Return a plain-HTML usage page response (no fresh CSRF token)."""
+    """Return a logged-in usage page response carrying a fresh CSRF token."""
     resp = MagicMock()
     resp.status_code = 200
-    resp.text = "<html></html>"
+    resp.text = '<html><input id="hdnCSRFToken" value="usage-token"></html>'
     return resp
 
 
@@ -949,10 +949,10 @@ class TestRefreshCsrfToken:
         client = _make_logged_in_client()
         client.csrf_token = "old_token"
 
-        usage_page = _usage_page_response()  # no CSRF input
+        usage_page = MagicMock(status_code=200, text="<html></html>")
 
         with patch.object(client.session, "get", return_value=usage_page):
-            client._refresh_csrf_token()
+            assert client._refresh_csrf_token() is False
 
         assert client.csrf_token == "old_token"
 
@@ -1068,28 +1068,18 @@ class TestGetHiddenFieldsSkipsNameless:
 
 
 class TestGetUsageDataWithoutCsrf:
-    """Branch: get_usage_data proceeds without csrftoken header when csrf_token is falsy."""
+    """get_usage_data stops instead of posting with a stale token."""
 
-    def test_no_csrf_token_omits_header(self):
-        """When csrf_token is None, the csrftoken header is not sent."""
+    @pytest.mark.parametrize("status", [200, 500])
+    def test_no_fresh_token_skips_the_usage_request(self, status):
+        """A usage page without a token (or a non-200) returns None and sends no usage POST."""
         client = _make_logged_in_client(meter_cached=True)
-        client.csrf_token = None
-
-        usage_page = _usage_page_response()
-        load_resp = _load_water_usage_response()
-
-        captured_headers = {}
-
-        def _post_capture(url, **kwargs):
-            if "LoadWaterUsage" in url:
-                captured_headers.update(kwargs.get("headers", {}))
-            return load_resp
+        page = MagicMock(status_code=status, text="<html></html>")
 
         with (
-            patch.object(client.session, "get", return_value=usage_page),
-            patch.object(client.session, "post", side_effect=_post_capture),
+            patch.object(client.session, "get", return_value=page),
+            patch.object(client.session, "post") as mock_post,
         ):
-            client.get_usage_data(mode="B")
+            assert client.get_usage_data(mode="B") is None
 
-        assert captured_headers, "LoadWaterUsage POST was never captured"
-        assert "csrftoken" not in captured_headers
+        mock_post.assert_not_called()
