@@ -170,14 +170,15 @@ class ACWDClient:
 
         Calls validate_response.json(); non-ValueError exceptions (e.g.
         RuntimeError) propagate to the caller. On success, stores user_info
-        and calls _navigate_to_dashboard; returns True. Returns False for any
-        auth or parse failure.
+        and calls _navigate_to_dashboard; returns True. Raises InvalidCredentials
+        when the portal rejects the login and MfaRequired when it wants a code.
+        Returns False for any other failure.
 
         Args:
             validate_response: The requests.Response from the validateLogin POST.
 
         Returns:
-            True on successful login, False on any auth/parse failure.
+            True on successful login, False on a parse or unexpected-response failure.
         """
         try:
             result = validate_response.json()
@@ -239,7 +240,7 @@ class ACWDClient:
             return False
 
     def login(self):
-        """Login to the ACWD portal"""
+        """Log in to the ACWD portal; raises InvalidCredentials or MfaRequired, returns False on other failures."""
         # Cookies stay: hourly re-login over the same jar is the long-proven path.
         self.logged_in = False
         self.user_info = {}
