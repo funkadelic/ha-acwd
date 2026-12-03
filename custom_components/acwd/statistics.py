@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from homeassistant.components.recorder import get_instance
@@ -13,6 +13,7 @@ from homeassistant.components.recorder.statistics import (
     StatisticMetaData,
     async_add_external_statistics,
     get_last_statistics,
+    statistics_during_period,
 )
 from homeassistant.const import UnitOfVolume
 from homeassistant.core import HomeAssistant
@@ -23,6 +24,10 @@ from .cost import build_cost_statistics, cost_metadata
 from .helpers import local_midnight, parse_date_long, parse_time_12hr
 
 _LOGGER = logging.getLogger(__name__)
+
+# Searched first; an empty window falls back to all history, so a long gap keeps its baseline
+BASELINE_LOOKBACK = timedelta(days=30)
+EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 
 def _ensure_datetime(value: float | datetime | None) -> datetime | None:
@@ -63,15 +68,12 @@ async def _get_baseline_sum(
     hass: HomeAssistant,
     statistic_id: str,
     target_date_start: datetime,
-    extended_lookback: int = 48,
 ) -> float:
-    """Return the cumulative sum baseline from before target_date_start.
+    """Return the cumulative sum of the last statistic before target_date_start, or 0.0 if none.
 
-    Fetches the most recent statistic. If it is from the target date or later,
-    performs an extended lookback (up to `extended_lookback` records) to find
-    the last stat that precedes target_date_start.
-
-    Returns 0.0 if no suitable baseline is found.
+    The newest statistic is tried first; when it is from the target date or later,
+    the rows before target_date_start are searched by time, so a backfill of an older
+    date still continues from the day before it.
     """
     last_stats = await get_instance(hass).async_add_executor_job(get_last_statistics, hass, 1, statistic_id, True, {"sum"})
 
@@ -89,26 +91,26 @@ async def _get_baseline_sum(
         target_date_start,
     )
 
-    # Only use the last sum if it's from before the target date
-    # Otherwise, we'd be adding today's values on top of today's partial sum
     if last_stat_time and last_stat_time < target_date_start:
         _LOGGER.debug("Using last sum %s from %s as baseline", last_stat_sum, last_stat_time)
         return last_stat_sum
 
-    # Last statistic is from target date, need to get sum from day before
-    _LOGGER.debug(
-        "Last statistic is from target date %s, fetching baseline from previous day",
-        target_date_start.date(),
-    )
-    last_stats_extended = await get_instance(hass).async_add_executor_job(
-        get_last_statistics, hass, extended_lookback, statistic_id, True, {"sum"}
-    )
-    extended_list = last_stats_extended.get(statistic_id, [])
-    if not extended_list:
-        return 0.0
-
-    result = _find_baseline_in_stats(extended_list, target_date_start)
-    return result if result is not None else 0.0
+    _LOGGER.debug("Last statistic is from target date %s or later, searching earlier rows", target_date_start.date())
+    for window_start in (target_date_start - BASELINE_LOOKBACK, EPOCH):
+        earlier = await get_instance(hass).async_add_executor_job(
+            statistics_during_period,
+            hass,
+            window_start,
+            target_date_start,
+            {statistic_id},
+            "hour",
+            None,
+            {"sum"},
+        )
+        result = _find_baseline_in_stats(list(reversed(earlier.get(statistic_id, []))), target_date_start)
+        if result is not None:
+            return result
+    return 0.0
 
 
 async def async_import_hourly_statistics(
@@ -256,7 +258,7 @@ async def async_import_quarter_hourly_statistics(
     target_date_start = dt_util.as_utc(target_date_midnight_local)
 
     # Start cumulative sum from last known value before the target date
-    last_sum = await _get_baseline_sum(hass, statistic_id, target_date_start, extended_lookback=192)
+    last_sum = await _get_baseline_sum(hass, statistic_id, target_date_start)
 
     # Convert 15-minute data to statistics
     statistics: list[StatisticData] = []

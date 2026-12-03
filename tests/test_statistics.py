@@ -7,7 +7,7 @@ These tests prevent regressions of critical bugs:
 
 """
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from unittest.mock import Mock, patch
 
 import pytest
@@ -157,7 +157,7 @@ class TestBaselineCalculation:
         pst_timezone,
         sample_hourly_data_dec_10_partial,
     ):
-        """Verify extended 48-hour search when last stat is from today.
+        """Verify the earlier search when the last stat is from today.
 
         This prevents v1.0.13 bug where today's partial sum was reused as baseline.
         """
@@ -393,44 +393,69 @@ class TestGetBaselineSum:
         assert result == 931.18
         assert mock_get_last_stats.call_count == 1
 
-    async def test_stat_exactly_at_target_triggers_extended_lookup(self, mock_hass, mock_get_instance, statistic_id):
+    async def test_stat_exactly_at_target_triggers_earlier_search(self, mock_hass, mock_get_instance, statistic_id):
         """A last stat timestamped exactly at target_date_start is not used directly as baseline."""
         target = datetime(2025, 12, 10, 8, 0, 0, tzinfo=UTC)
         mock_get_last_stats = Mock(return_value={statistic_id: [{"start": target, "sum": 999.0}]})
+        mock_during = Mock(return_value={})
 
         with (
             patch("custom_components.acwd.statistics.get_instance", mock_get_instance),
             patch("custom_components.acwd.statistics.get_last_statistics", mock_get_last_stats),
+            patch("custom_components.acwd.statistics.statistics_during_period", mock_during),
         ):
             result = await _get_baseline_sum(mock_hass, statistic_id, target)
 
         assert result == 0.0
-        assert mock_get_last_stats.call_count == 2
+        assert mock_during.call_count == 2
 
-    async def test_extended_lookup_uses_default_48_and_expected_call_args(self, mock_hass, mock_get_instance, statistic_id):
-        """Extended lookback defaults to 48 records with the same recorder call shape."""
+    async def test_earlier_search_queries_the_window_then_all_history(self, mock_hass, mock_get_instance, statistic_id):
+        """The earlier search asks for the 30 days before target, then all history when that is empty."""
         target = datetime(2025, 12, 10, 8, 0, 0, tzinfo=UTC)
-        today_stat = datetime(2025, 12, 10, 16, 0, 0, tzinfo=UTC)
-        calls = {"n": 0}
-
-        def _get_last_stats(*args, **kwargs):
-            calls["n"] += 1
-            if calls["n"] == 1:
-                return {statistic_id: [{"start": today_stat, "sum": 900.0}]}
-            return {}
-
-        mock_get_last_stats = Mock(side_effect=_get_last_stats)
+        mock_get_last_stats = Mock(return_value={statistic_id: [{"start": target + timedelta(hours=8), "sum": 900.0}]})
+        mock_during = Mock(return_value={})
 
         with (
             patch("custom_components.acwd.statistics.get_instance", mock_get_instance),
             patch("custom_components.acwd.statistics.get_last_statistics", mock_get_last_stats),
+            patch("custom_components.acwd.statistics.statistics_during_period", mock_during),
+        ):
+            await _get_baseline_sum(mock_hass, statistic_id, target)
+
+        assert [c.args for c in mock_during.call_args_list] == [
+            (mock_hass, target - timedelta(days=30), target, {statistic_id}, "hour", None, {"sum"}),
+            (mock_hass, datetime(1970, 1, 1, tzinfo=UTC), target, {statistic_id}, "hour", None, {"sum"}),
+        ]
+
+    async def test_reimport_after_long_gap_keeps_the_baseline(self, mock_hass, mock_get_instance, statistic_id):
+        """Re-importing a day that follows a gap longer than 30 days still continues from the last row before it."""
+        target = datetime(2025, 12, 10, 8, 0, 0, tzinfo=UTC)
+        old_row = {"start": target - timedelta(days=32), "sum": 1000.0}
+        stored = {statistic_id: [{"start": target + timedelta(hours=1), "sum": 1010.0}, old_row]}
+
+        with patch_statistics(mock_get_instance, Mock(), Mock(return_value=stored), UTC):
+            result = await _get_baseline_sum(mock_hass, statistic_id, target)
+
+        assert result == 1000.0
+
+    async def test_backfill_continues_from_day_before_when_newer_days_exist(self, mock_hass, mock_get_instance, statistic_id):
+        """A backfill two days back uses the day before it, not 0, though 48+ newer rows exist."""
+        target = datetime(2025, 12, 10, 8, 0, 0, tzinfo=UTC)
+        mock_get_last_stats = Mock(return_value={statistic_id: [{"start": target + timedelta(days=2), "sum": 1500.0}]})
+        earlier = [
+            {"start": (target - timedelta(hours=2)).timestamp(), "sum": 920.0},
+            {"start": (target - timedelta(hours=1)).timestamp(), "sum": 931.18},
+        ]
+        mock_during = Mock(return_value={statistic_id: earlier})
+
+        with (
+            patch("custom_components.acwd.statistics.get_instance", mock_get_instance),
+            patch("custom_components.acwd.statistics.get_last_statistics", mock_get_last_stats),
+            patch("custom_components.acwd.statistics.statistics_during_period", mock_during),
         ):
             result = await _get_baseline_sum(mock_hass, statistic_id, target)
 
-        assert result == 0.0
-        assert mock_get_last_stats.call_args_list[1].args == (mock_hass, 48, statistic_id, True, {"sum"})
-        assert mock_get_instance.call_count == 2
-        mock_get_instance.assert_called_with(mock_hass)
+        assert result == 931.18
 
     async def test_baseline_sum_of_zero_is_preserved(self, mock_hass, mock_get_instance, statistic_id):
         """A real baseline sum of exactly 0.0 is not replaced by a truthy default."""
@@ -446,29 +471,17 @@ class TestGetBaselineSum:
 
         assert result == 0.0
 
-    async def test_extended_search_with_no_match_returns_zero_not_none(self, mock_hass, mock_get_instance, statistic_id):
-        """When the extended lookback finds nothing before target, the result is 0.0, not None."""
+    async def test_earlier_search_with_no_match_returns_zero_not_none(self, mock_hass, mock_get_instance, statistic_id):
+        """When no earlier row precedes target, the result is 0.0, not None."""
         target = datetime(2025, 12, 10, 8, 0, 0, tzinfo=UTC)
         today_stat = datetime(2025, 12, 10, 9, 0, 0, tzinfo=UTC)
-        later_stat = datetime(2025, 12, 10, 10, 0, 0, tzinfo=UTC)
-        calls = {"n": 0}
-
-        def _get_last_stats(*args, **kwargs):
-            calls["n"] += 1
-            if calls["n"] == 1:
-                return {statistic_id: [{"start": today_stat, "sum": 500.0}]}
-            return {
-                statistic_id: [
-                    {"start": today_stat, "sum": 500.0},
-                    {"start": later_stat, "sum": 600.0},
-                ]
-            }
-
-        mock_get_last_stats = Mock(side_effect=_get_last_stats)
+        mock_get_last_stats = Mock(return_value={statistic_id: [{"start": today_stat, "sum": 500.0}]})
+        mock_during = Mock(return_value={statistic_id: [{"start": today_stat, "sum": 500.0}]})
 
         with (
             patch("custom_components.acwd.statistics.get_instance", mock_get_instance),
             patch("custom_components.acwd.statistics.get_last_statistics", mock_get_last_stats),
+            patch("custom_components.acwd.statistics.statistics_during_period", mock_during),
         ):
             result = await _get_baseline_sum(mock_hass, statistic_id, target)
 
