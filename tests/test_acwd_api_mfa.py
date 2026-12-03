@@ -10,7 +10,7 @@ import pytest
 import requests
 from requests.cookies import extract_cookies_to_jar
 
-from custom_components.acwd.acwd_api import MfaRequired, SessionExpired
+from custom_components.acwd.acwd_api import InvalidCredentials, MfaRequired, SessionExpired
 from custom_components.acwd.const import MFA_CHANNEL_EMAIL, MFA_CHANNEL_SMS
 from tests.helpers import make_client as _make_client
 from tests.helpers import make_logged_in_client as _make_logged_in_client
@@ -89,7 +89,7 @@ class TestChallengeDetection:
 
     @pytest.mark.parametrize(
         ("validate", "raises"),
-        [({"Table": [{"MaskedPhone": PHONE}]}, MfaRequired), ([{"STATUS": "0", "Message": "bad"}], None)],
+        [({"Table": [{"MaskedPhone": PHONE}]}, MfaRequired), ([{"STATUS": "0", "Message": "bad"}], InvalidCredentials)],
         ids=["challenged", "rejected"],
     )
     def test_relogin_resets_stale_state(self, validate, raises):
@@ -99,12 +99,9 @@ class TestChallengeDetection:
         with (
             patch.object(client.session, "get", return_value=_login_page_response()),
             patch.object(client.session, "post", side_effect=[_update_state_response(), _validate_login_response(validate)]),
+            pytest.raises(raises),
         ):
-            if raises:
-                with pytest.raises(raises):
-                    client.login()
-            else:
-                assert client.login() is False
+            client.login()
         assert client.logged_in is False
         assert client.user_info == {}
         assert client._mfa_channel is None
@@ -493,8 +490,9 @@ class TestVerifyCode:
             _raw_resp(json_error=True),
             _raw_resp({"d": "not json"}),
             _json_resp([{"Other": "x"}]),
+            _json_resp([{"STATUS": "0", "Message": "x"}]),
         ],
-        ids=["non_200", "login_page_html", "non_json_d", "unparseable_success"],
+        ids=["non_200", "login_page_html", "non_json_d", "unparseable_success", "rejected_row"],
     )
     def test_verify_code_terminal_response_raises_session_expired(self, resp):
         client, post, get = _sent_client(resp)

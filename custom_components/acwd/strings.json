@@ -25,7 +25,7 @@
       },
       "reauth_confirm": {
         "title": "Sign in to ACWD again",
-        "description": "Your authentication for **{name}** has expired. Select **Submit** to start ACWD's multi-factor authentication (MFA). ACWD will send you a one-time code by text or email, and you'll enter it on the next screen."
+        "description": "Your authentication for **{name}** has expired. Select **Submit** to sign in again. If ACWD asks for a one-time verification code, it sends it by text or email and you'll enter it on the next screen."
       },
       "reauth_password": {
         "title": "Update your ACWD password",

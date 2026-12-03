@@ -3,10 +3,11 @@ ACWD Water Usage Scraper
 Logs into the ACWD portal and retrieves water usage data
 
 Exception handling patterns:
-- login(): returns False on auth/parse failures (ValueError, KeyError, TypeError,
+- login(): raises InvalidCredentials when the portal rejects the username or password;
+  returns False on other parse or response failures (ValueError, KeyError, TypeError,
   IndexError); raises on network errors (Timeout, ConnectionError) and HTTP errors
-  (HTTPError via raise_for_status). Callers use the bool return for auth flow;
-  network/HTTP exceptions propagate for infrastructure-level failure handling.
+  (HTTPError via raise_for_status). Network/HTTP exceptions propagate for
+  infrastructure-level failure handling.
   login() raises MfaRequired when the portal answers with the one-time-code challenge.
 - get_usage_data(): returns None on parse or data failures; raises RuntimeError if
   called before login(); raises on network errors from LoadWaterUsage. Callers check
@@ -64,6 +65,8 @@ PAGE_USAGE = "usages.aspx?type=WU"
 PAGE_AUTHENTICATION = "Authentication.aspx"
 VALUE_SESSION_EXPIRED = "SessionExpired"
 VALUE_VERIFY_LOCKOUT = "exceeded the number of verification attempts"
+# The portal's wrong-password message; other dtResponse errors (a lockout, say) stay retryable
+VALUE_INVALID_CREDENTIALS = "invalid username or password"
 
 
 class MfaRequired(Exception):
@@ -73,6 +76,13 @@ class MfaRequired(Exception):
         super().__init__("verification code required")
         self.masked_phone = masked_phone
         self.masked_email = masked_email
+
+
+class InvalidCredentials(Exception):
+    """The portal rejected the username or password."""
+
+    def __init__(self):
+        super().__init__("ACWD rejected the username or password")
 
 
 class SessionExpired(Exception):
@@ -163,14 +173,15 @@ class ACWDClient:
 
         Calls validate_response.json(); non-ValueError exceptions (e.g.
         RuntimeError) propagate to the caller. On success, stores user_info
-        and calls _navigate_to_dashboard; returns True. Returns False for any
-        auth or parse failure.
+        and calls _navigate_to_dashboard; returns True. Raises InvalidCredentials
+        when the portal rejects the login and MfaRequired when it wants a code.
+        Returns False for any other failure.
 
         Args:
             validate_response: The requests.Response from the validateLogin POST.
 
         Returns:
-            True on successful login, False on any auth/parse failure.
+            True on successful login, False on a parse or unexpected-response failure.
         """
         try:
             result = validate_response.json()
@@ -192,7 +203,10 @@ class ACWDClient:
             # Handle error response format (dtResponse)
             if isinstance(login_data, dict) and "dtResponse" in login_data:
                 error_info = login_data["dtResponse"][0]
-                _LOGGER.error("Login failed: %s", error_info.get(KEY_MESSAGE, "Unknown error"))
+                message = str(error_info.get(KEY_MESSAGE, "Unknown error"))
+                _LOGGER.error("Login failed: %s", message)
+                if VALUE_INVALID_CREDENTIALS in message.casefold():
+                    raise InvalidCredentials
                 return False
 
             self._raise_if_challenge(login_data)
@@ -212,7 +226,7 @@ class ACWDClient:
             status = str(main_table[KEY_STATUS])  # Convert to string for comparison
             if status == "0":
                 _LOGGER.error("Login failed: %s", main_table.get(KEY_MESSAGE, "Unknown error"))
-                return False
+                raise InvalidCredentials
 
             if status == "1":
                 _LOGGER.info("Login successful!")
@@ -232,7 +246,7 @@ class ACWDClient:
             return False
 
     def login(self):
-        """Login to the ACWD portal"""
+        """Log in to the ACWD portal; raises InvalidCredentials or MfaRequired, returns False on other failures."""
         # Cookies stay: hourly re-login over the same jar is the long-proven path.
         self.logged_in = False
         self.user_info = {}
@@ -572,7 +586,11 @@ class ACWDClient:
                 raise SessionExpired
             _LOGGER.warning("Verification code rejected")
             return False
-        if not self._parse_validate_response(response):
+        try:
+            verified = self._parse_validate_response(response)
+        except InvalidCredentials:
+            verified = False  # a rejection here means the challenged login is gone
+        if not verified:
             raise SessionExpired
         self.logged_in = True
         self._mfa_channel = None

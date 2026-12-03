@@ -12,9 +12,10 @@ from homeassistant.config_entries import SOURCE_USER
 from homeassistant.data_entry_flow import FlowResultType
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.acwd.acwd_api import ACWDClient, MfaRequired, SessionExpired
+from custom_components.acwd.acwd_api import ACWDClient, InvalidCredentials, MfaRequired, SessionExpired
 from custom_components.acwd.const import DOMAIN, MFA_CHANNEL_EMAIL, MFA_CHANNEL_SMS
-from tests.test_acwd_api_mfa import EMAIL, PHONE, _code_login_get, _code_login_post
+from tests.test_acwd_api import _validate_login_response
+from tests.test_acwd_api_mfa import CHALLENGE, EMAIL, PHONE, _code_login_get, _code_login_post
 
 USER_INPUT = {"username": "testuser", "password": "testpass"}  # NOSONAR
 COOKIES = {"ASP.NET_SessionId": "abc"}
@@ -379,7 +380,7 @@ async def test_reauth_rejected_password_asks_for_new_password(hass):
     """A rejected stored password is replaced on its own step and kept once the code is verified."""
     entry = _reauth_entry(hass)
     clients = [
-        _fake_client(login=MagicMock(return_value=False)),
+        _fake_client(login=MagicMock(side_effect=InvalidCredentials())),
         _fake_client(login=MagicMock(return_value=False)),
         _fake_client(login=MagicMock(side_effect=MfaRequired(PHONE, None))),
     ]
@@ -401,6 +402,28 @@ async def test_reauth_rejected_password_asks_for_new_password(hass):
     assert entry.data["password"] == "newpass"  # NOSONAR
     assert entry.data["username"] == "testuser"
     assert client_cls.call_args_list[2].args == ("testuser", "newpass")
+
+
+async def test_reauth_rejected_password_end_to_end(hass, mock_setup_entry):
+    """A real STATUS 0 rejection lands on the password step; the new password then reaches the channel step."""
+    entry = _reauth_entry(hass)
+    rejections = iter([[{"STATUS": "0", "Message": "bad"}]])
+    passwords = []
+
+    def post(url, **kwargs):
+        if url.endswith("validateLogin"):
+            passwords.append(kwargs["json"]["password"])
+            return _validate_login_response(next(rejections, CHALLENGE))
+        return _code_login_post(url, **kwargs)
+
+    with patch("requests.Session.get", side_effect=_code_login_get), patch("requests.Session.post", side_effect=post):
+        result = await _submit(hass, await _start_reauth(hass, entry), {})
+        assert result["step_id"] == "reauth_password"
+
+        result = await _submit(hass, result, {"password": "newpass"})
+        assert result["step_id"] == "channel"
+
+    assert passwords == [USER_INPUT["password"], "newpass"]
 
 
 async def test_reauth_password_kept_until_verified(hass, mock_setup_entry):
