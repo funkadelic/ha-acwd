@@ -407,10 +407,10 @@ class TestGetBaselineSum:
             result = await _get_baseline_sum(mock_hass, statistic_id, target)
 
         assert result == 0.0
-        mock_during.assert_called_once()
+        assert mock_during.call_count == 2
 
-    async def test_earlier_search_queries_the_window_before_target(self, mock_hass, mock_get_instance, statistic_id):
-        """The earlier search asks for hourly sums from 30 days before target up to target."""
+    async def test_earlier_search_queries_the_window_then_all_history(self, mock_hass, mock_get_instance, statistic_id):
+        """The earlier search asks for the 30 days before target, then all history when that is empty."""
         target = datetime(2025, 12, 10, 8, 0, 0, tzinfo=UTC)
         mock_get_last_stats = Mock(return_value={statistic_id: [{"start": target + timedelta(hours=8), "sum": 900.0}]})
         mock_during = Mock(return_value={})
@@ -422,8 +422,21 @@ class TestGetBaselineSum:
         ):
             await _get_baseline_sum(mock_hass, statistic_id, target)
 
-        mock_during.assert_called_once_with(mock_hass, target - timedelta(days=30), target, {statistic_id}, "hour", None, {"sum"})
-        assert mock_get_instance.call_count == 2
+        assert [c.args for c in mock_during.call_args_list] == [
+            (mock_hass, target - timedelta(days=30), target, {statistic_id}, "hour", None, {"sum"}),
+            (mock_hass, datetime(1970, 1, 1, tzinfo=UTC), target, {statistic_id}, "hour", None, {"sum"}),
+        ]
+
+    async def test_reimport_after_long_gap_keeps_the_baseline(self, mock_hass, mock_get_instance, statistic_id):
+        """Re-importing a day that follows a gap longer than 30 days still continues from the last row before it."""
+        target = datetime(2025, 12, 10, 8, 0, 0, tzinfo=UTC)
+        old_row = {"start": target - timedelta(days=32), "sum": 1000.0}
+        stored = {statistic_id: [{"start": target + timedelta(hours=1), "sum": 1010.0}, old_row]}
+
+        with patch_statistics(mock_get_instance, Mock(), Mock(return_value=stored), UTC):
+            result = await _get_baseline_sum(mock_hass, statistic_id, target)
+
+        assert result == 1000.0
 
     async def test_backfill_continues_from_day_before_when_newer_days_exist(self, mock_hass, mock_get_instance, statistic_id):
         """A backfill two days back uses the day before it, not 0, though 48+ newer rows exist."""

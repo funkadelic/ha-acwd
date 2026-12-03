@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from homeassistant.components.recorder import get_instance
@@ -25,8 +25,9 @@ from .helpers import local_midnight, parse_date_long, parse_time_12hr
 
 _LOGGER = logging.getLogger(__name__)
 
-# ponytail: a gap longer than this before the target day still restarts the sum at 0
+# Searched first; an empty window falls back to all history, so a long gap keeps its baseline
 BASELINE_LOOKBACK = timedelta(days=30)
+EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 
 def _ensure_datetime(value: float | datetime | None) -> datetime | None:
@@ -95,18 +96,21 @@ async def _get_baseline_sum(
         return last_stat_sum
 
     _LOGGER.debug("Last statistic is from target date %s or later, searching earlier rows", target_date_start.date())
-    earlier = await get_instance(hass).async_add_executor_job(
-        statistics_during_period,
-        hass,
-        target_date_start - BASELINE_LOOKBACK,
-        target_date_start,
-        {statistic_id},
-        "hour",
-        None,
-        {"sum"},
-    )
-    result = _find_baseline_in_stats(list(reversed(earlier.get(statistic_id, []))), target_date_start)
-    return result if result is not None else 0.0
+    for window_start in (target_date_start - BASELINE_LOOKBACK, EPOCH):
+        earlier = await get_instance(hass).async_add_executor_job(
+            statistics_during_period,
+            hass,
+            window_start,
+            target_date_start,
+            {statistic_id},
+            "hour",
+            None,
+            {"sum"},
+        )
+        result = _find_baseline_in_stats(list(reversed(earlier.get(statistic_id, []))), target_date_start)
+        if result is not None:
+            return result
+    return 0.0
 
 
 async def async_import_hourly_statistics(
