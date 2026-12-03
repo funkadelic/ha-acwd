@@ -130,11 +130,18 @@ class TestParseValidateResponseDirect:
         resp = self._resp("Migrated User Found")
         assert client._parse_validate_response(resp) is False
 
-    def test_dt_response_error_raises(self):
+    def test_dt_response_wrong_password_raises(self):
         client = _make_client()
-        resp = self._resp({"dtResponse": [{"Message": "locked"}]})
+        resp = self._resp({"dtResponse": [{"Message": "Invalid Username or Password. Please check and try again."}]})
         with pytest.raises(InvalidCredentials):
             client._parse_validate_response(resp)
+
+    @pytest.mark.parametrize("message", ["Account locked", None])
+    def test_dt_response_other_error_returns_false(self, message):
+        """Anything but the wrong-password message (a lockout, say) stays a retryable failure."""
+        client = _make_client()
+        resp = self._resp({"dtResponse": [{"Message": message}]})
+        assert client._parse_validate_response(resp) is False
 
     def test_login_data_not_list_returns_false(self):
         client = _make_client()

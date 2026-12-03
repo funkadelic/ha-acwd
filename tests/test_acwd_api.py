@@ -164,13 +164,15 @@ class TestLoginPaths:
 
         assert result is False
 
-    def test_login_raises_for_dt_response_error(self):
-        """login() raises InvalidCredentials when validateLogin response contains dtResponse error."""
+    def test_login_raises_for_dt_response_wrong_password(self):
+        """login() raises InvalidCredentials for the portal's wrong-password dtResponse."""
         client = _make_client()
 
         get_resp = _login_page_response()
         update_resp = _update_state_response()
-        inner = json.dumps({"dtResponse": [{"Message": "Account locked"}]})
+        inner = json.dumps(
+            {"dtResponse": [{"Status": "0", "Message": "Invalid Username or Password. Please check and try again."}]}
+        )
         validate_resp = MagicMock()
         validate_resp.status_code = 200
         validate_resp.json.return_value = {"d": inner}

@@ -65,6 +65,8 @@ PAGE_USAGE = "usages.aspx?type=WU"
 PAGE_AUTHENTICATION = "Authentication.aspx"
 VALUE_SESSION_EXPIRED = "SessionExpired"
 VALUE_VERIFY_LOCKOUT = "exceeded the number of verification attempts"
+# The portal's wrong-password message; other dtResponse errors (a lockout, say) stay retryable
+VALUE_INVALID_CREDENTIALS = "invalid username or password"
 
 
 class MfaRequired(Exception):
@@ -201,8 +203,11 @@ class ACWDClient:
             # Handle error response format (dtResponse)
             if isinstance(login_data, dict) and "dtResponse" in login_data:
                 error_info = login_data["dtResponse"][0]
-                _LOGGER.error("Login failed: %s", error_info.get(KEY_MESSAGE, "Unknown error"))
-                raise InvalidCredentials
+                message = str(error_info.get(KEY_MESSAGE, "Unknown error"))
+                _LOGGER.error("Login failed: %s", message)
+                if VALUE_INVALID_CREDENTIALS in message.casefold():
+                    raise InvalidCredentials
+                return False
 
             self._raise_if_challenge(login_data)
 
