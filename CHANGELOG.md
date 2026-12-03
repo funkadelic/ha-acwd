@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.3.0](https://github.com/funkadelic/ha-acwd/compare/v1.2.0...v1.3.0) (2026-12-03)
 
 
+### What's new
+
+* Works with ACWD's new verification code sign-in. Enter the code ACWD sends by text or email when you add the integration, and again from Settings → Repairs when Home Assistant asks you to sign in again. Troubleshooting in INSTALLATION.md has the steps.
+* The integration keeps its ACWD session open between updates, so you only need a new code when that session ends, for example after Home Assistant has been off for a while.
+* If ACWD rejects the saved password, for example after you change it, Home Assistant now asks for the new one instead of retrying every hour.
+* Importing an older day no longer breaks the running total in the Energy dashboard.
+
+
 ### Added
 
 * enter the verification code during setup and when signing in again ([#154](https://github.com/funkadelic/ha-acwd/issues/154)) ([fe0b959](https://github.com/funkadelic/ha-acwd/commit/fe0b9597ab982d2242a47c0d7eaa37f777d10530))
