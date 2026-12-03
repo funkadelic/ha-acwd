@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### What's new
 
+As of December 1, 2026, ACWD's portal asks for a one-time verification code when you sign in, sent to your phone or email. This release is a first pass at handling it. Home Assistant starts a reauthentication flow and prompts you for the code, and the integration then tries to keep that sign-in active so you aren't asked again on every update. ACWD's own phone app also appears to sign you out after a while and ask for a new code, even with Face ID turned on, so for now expect to enter a code now and then (Home Assistant shows a card in Settings → Repairs when your sign-in expires). Quick follow-up releases may adjust how the integration keeps you signed in, with the goal of holding that session open indefinitely.
+
+If your Energy dashboard has water usage gaps since December 1, run the `acwd.import_hourly_data` action once for each missing day. The steps are in [Manual Data Import Services](https://github.com/funkadelic/ha-acwd/blob/main/INSTALLATION.md#manual-data-import-services).
+
 * Works with ACWD's new verification code sign-in. Enter the code ACWD sends by text or email when you add the integration, and again from Settings → Repairs when Home Assistant asks you to sign in again. Troubleshooting in INSTALLATION.md has the steps.
 * The integration keeps its ACWD session open between updates, so you only need a new code when that session ends, for example after Home Assistant has been off for a while.
 * If ACWD rejects the saved password, for example after you change it, Home Assistant now asks for the new one instead of retrying every hour.
