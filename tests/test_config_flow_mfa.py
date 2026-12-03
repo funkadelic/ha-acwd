@@ -12,7 +12,7 @@ from homeassistant.config_entries import SOURCE_USER
 from homeassistant.data_entry_flow import FlowResultType
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.acwd.acwd_api import ACWDClient, MfaRequired, SessionExpired
+from custom_components.acwd.acwd_api import ACWDClient, InvalidCredentials, MfaRequired, SessionExpired
 from custom_components.acwd.const import DOMAIN, MFA_CHANNEL_EMAIL, MFA_CHANNEL_SMS
 from tests.test_acwd_api_mfa import EMAIL, PHONE, _code_login_get, _code_login_post
 
@@ -379,7 +379,7 @@ async def test_reauth_rejected_password_asks_for_new_password(hass):
     """A rejected stored password is replaced on its own step and kept once the code is verified."""
     entry = _reauth_entry(hass)
     clients = [
-        _fake_client(login=MagicMock(return_value=False)),
+        _fake_client(login=MagicMock(side_effect=InvalidCredentials())),
         _fake_client(login=MagicMock(return_value=False)),
         _fake_client(login=MagicMock(side_effect=MfaRequired(PHONE, None))),
     ]

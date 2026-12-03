@@ -12,7 +12,7 @@ import pytest
 import requests
 from bs4 import BeautifulSoup
 
-from custom_components.acwd.acwd_api import USER_AGENT, ACWDClient
+from custom_components.acwd.acwd_api import USER_AGENT, ACWDClient, InvalidCredentials
 from custom_components.acwd.const import HTTP_TIMEOUT
 from tests.helpers import make_client as _make_client
 from tests.helpers import make_logged_in_client as _make_logged_in_client
@@ -130,10 +130,11 @@ class TestParseValidateResponseDirect:
         resp = self._resp("Migrated User Found")
         assert client._parse_validate_response(resp) is False
 
-    def test_dt_response_error_returns_false(self):
+    def test_dt_response_error_raises(self):
         client = _make_client()
         resp = self._resp({"dtResponse": [{"Message": "locked"}]})
-        assert client._parse_validate_response(resp) is False
+        with pytest.raises(InvalidCredentials):
+            client._parse_validate_response(resp)
 
     def test_login_data_not_list_returns_false(self):
         client = _make_client()
@@ -150,10 +151,11 @@ class TestParseValidateResponseDirect:
         resp = self._resp([{"Name": "x"}])
         assert client._parse_validate_response(resp) is False
 
-    def test_status_0_returns_false(self):
+    def test_status_0_raises(self):
         client = _make_client()
         resp = self._resp([{"STATUS": "0"}])
-        assert client._parse_validate_response(resp) is False
+        with pytest.raises(InvalidCredentials):
+            client._parse_validate_response(resp)
 
     def test_status_unexpected_returns_false(self):
         client = _make_client()

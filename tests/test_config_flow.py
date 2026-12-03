@@ -7,6 +7,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 import requests
 
+from custom_components.acwd.acwd_api import InvalidCredentials
 from custom_components.acwd.config_flow import STEP_USER_DATA_SCHEMA, ConfigFlow
 from custom_components.acwd.const import MFA_CHANNEL_MASKED_ATTR, MFA_CHANNEL_OPTIONS
 from tests.test_acwd_api import _login_page_response, _update_state_response, _validate_login_response
@@ -60,6 +61,7 @@ class TestConfigFlowAsyncStepUser:
         [
             ({"user_info": {"Name": "Test User"}}, "cannot_connect"),
             ({"login": MagicMock(return_value=False)}, "invalid_auth"),
+            ({"login": MagicMock(side_effect=InvalidCredentials())}, "invalid_auth"),
             ({"login": MagicMock(side_effect=RuntimeError("boom"))}, "unknown"),
             ({"login": MagicMock(side_effect=requests.Timeout("timed out"))}, "cannot_connect"),
             ({"login": MagicMock(side_effect=requests.ConnectionError("refused"))}, "cannot_connect"),

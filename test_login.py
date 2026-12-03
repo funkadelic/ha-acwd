@@ -53,6 +53,7 @@ _api_spec.loader.exec_module(_api_mod)
 ACWDClient = _api_mod.ACWDClient
 MfaRequired = _api_mod.MfaRequired
 SessionExpired = _api_mod.SessionExpired
+InvalidCredentials = _api_mod.InvalidCredentials
 MFA_CHANNEL_SMS = _const_mod.MFA_CHANNEL_SMS
 MFA_CHANNEL_EMAIL = _const_mod.MFA_CHANNEL_EMAIL
 DATE_FORMAT_SLASH_MDY = _const_mod.DATE_FORMAT_SLASH_MDY
@@ -139,6 +140,8 @@ def _login_client(username, password):
     client = ACWDClient(username, password)
     try:
         ok = client.login()
+    except InvalidCredentials:
+        ok = False
     except MfaRequired as challenge:
         print("The portal requires a verification code")
         try:

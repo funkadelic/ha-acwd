@@ -10,7 +10,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 import requests
 
-from custom_components.acwd.acwd_api import ACWDClient
+from custom_components.acwd.acwd_api import ACWDClient, InvalidCredentials
 from tests.helpers import make_client as _make_client
 from tests.helpers import make_logged_in_client as _make_logged_in_client
 
@@ -164,8 +164,8 @@ class TestLoginPaths:
 
         assert result is False
 
-    def test_login_returns_false_for_dt_response_error(self):
-        """login() returns False when validateLogin response contains dtResponse error."""
+    def test_login_raises_for_dt_response_error(self):
+        """login() raises InvalidCredentials when validateLogin response contains dtResponse error."""
         client = _make_client()
 
         get_resp = _login_page_response()
@@ -182,13 +182,12 @@ class TestLoginPaths:
                 "post",
                 side_effect=_make_post_dispatcher(update_resp, validate_resp),
             ),
+            pytest.raises(InvalidCredentials),
         ):
-            result = client.login()
+            client.login()
 
-        assert result is False
-
-    def test_login_returns_false_for_status_0(self):
-        """login() returns False when validateLogin STATUS=0 (invalid credentials)."""
+    def test_login_raises_for_status_0(self):
+        """login() raises InvalidCredentials when validateLogin STATUS=0 (invalid credentials)."""
         client = _make_client()
 
         get_resp = _login_page_response()
@@ -202,10 +201,9 @@ class TestLoginPaths:
                 "post",
                 side_effect=_make_post_dispatcher(update_resp, validate_resp),
             ),
+            pytest.raises(InvalidCredentials),
         ):
-            result = client.login()
-
-        assert result is False
+            client.login()
 
     def test_login_returns_true_for_status_1_dashboard_option_2(self):
         """login() navigates to DashboardCustom.aspx when DashboardOption='2'."""

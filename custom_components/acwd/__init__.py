@@ -21,7 +21,7 @@ from homeassistant.helpers.typing import ConfigType
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
-from .acwd_api import ACWDClient, MfaRequired
+from .acwd_api import ACWDClient, InvalidCredentials, MfaRequired
 from .const import CONF_RATE_PER_UNIT, CONF_SESSION_COOKIES, DATE_FORMAT_SLASH_MDY, DEFAULT_RATE_PER_UNIT, DOMAIN
 from .helpers import local_midnight
 from .statistics import (
@@ -49,6 +49,7 @@ SERVICE_IMPORT_DAILY = "import_daily_data"
 # Error messages
 ERROR_LOGIN_FAILED = "Failed to login to ACWD portal"
 ERROR_MFA_REQUIRED = "Verification code required to log in to the ACWD portal"
+ERROR_INVALID_AUTH = "ACWD rejected the saved username or password"
 
 # Time constants for morning import window
 MORNING_IMPORT_END_HOUR = 12  # Only import yesterday's data before noon
@@ -354,6 +355,8 @@ class ACWDDataUpdateCoordinator(DataUpdateCoordinator):
 
         except MfaRequired as err:
             raise ConfigEntryAuthFailed(ERROR_MFA_REQUIRED) from err
+        except InvalidCredentials as err:
+            raise ConfigEntryAuthFailed(ERROR_INVALID_AUTH) from err
         except (requests.Timeout, requests.ConnectionError) as err:
             raise UpdateFailed(
                 f"Network error communicating with ACWD portal: {err}",

@@ -75,6 +75,13 @@ class MfaRequired(Exception):
         self.masked_email = masked_email
 
 
+class InvalidCredentials(Exception):
+    """The portal rejected the username or password."""
+
+    def __init__(self):
+        super().__init__("ACWD rejected the username or password")
+
+
 class SessionExpired(Exception):
     """The pending challenge or session is gone; restart from login()."""
 
@@ -193,7 +200,7 @@ class ACWDClient:
             if isinstance(login_data, dict) and "dtResponse" in login_data:
                 error_info = login_data["dtResponse"][0]
                 _LOGGER.error("Login failed: %s", error_info.get(KEY_MESSAGE, "Unknown error"))
-                return False
+                raise InvalidCredentials
 
             self._raise_if_challenge(login_data)
 
@@ -212,7 +219,7 @@ class ACWDClient:
             status = str(main_table[KEY_STATUS])  # Convert to string for comparison
             if status == "0":
                 _LOGGER.error("Login failed: %s", main_table.get(KEY_MESSAGE, "Unknown error"))
-                return False
+                raise InvalidCredentials
 
             if status == "1":
                 _LOGGER.info("Login successful!")

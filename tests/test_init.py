@@ -1173,6 +1173,16 @@ class TestCoordinatorAsyncUpdateData:
         coord.client.send_code.assert_not_called()
         coord.client.verify_code.assert_not_called()
 
+    async def test_rejected_password_raises_config_entry_auth_failed(self):
+        """A rejected stored password starts reauth instead of retrying every hour."""
+        from custom_components.acwd.acwd_api import InvalidCredentials
+
+        coord = self._make_coordinator()
+        coord.client.login.side_effect = InvalidCredentials()
+
+        with pytest.raises(ConfigEntryAuthFailed, match="rejected the saved username or password"):
+            await coord._async_update_data()
+
     async def test_persist_writes_changed_cookies(self):
         """Changed cookies are written to the entry alongside the existing data."""
         coord = self._ready(self._make_coordinator())
