@@ -5,6 +5,44 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0](https://github.com/funkadelic/ha-acwd/compare/v1.2.0...v1.3.0) (2026-12-03)
+
+
+### Added
+
+* enter the verification code during setup and when signing in again ([#154](https://github.com/funkadelic/ha-acwd/issues/154)) ([fe0b959](https://github.com/funkadelic/ha-acwd/commit/fe0b9597ab982d2242a47c0d7eaa37f777d10530))
+* support portal logins that ask for a verification code ([#151](https://github.com/funkadelic/ha-acwd/issues/151)) ([d4376f6](https://github.com/funkadelic/ha-acwd/commit/d4376f6b8de3c8dbf19d0ec5a107d116925a9ee2))
+
+
+### Fixed
+
+* ask for the new password when ACWD rejects the saved one ([#158](https://github.com/funkadelic/ha-acwd/issues/158)) ([f2fc9d0](https://github.com/funkadelic/ha-acwd/commit/f2fc9d0470d825595c8d81aa05f8a167aec0773e))
+* continue the running total when importing an older day ([#155](https://github.com/funkadelic/ha-acwd/issues/155)) ([a944b0f](https://github.com/funkadelic/ha-acwd/commit/a944b0fb0e6458f2ac7adad39c7719a69a64bdb0))
+* keep the portal session alive between hourly polls ([#156](https://github.com/funkadelic/ha-acwd/issues/156)) ([421b5e9](https://github.com/funkadelic/ha-acwd/commit/421b5e9041fbecaf306fc2bf01a5204824d52860))
+* retry a failed session keepalive soon and stop probing an expired session ([#160](https://github.com/funkadelic/ha-acwd/issues/160)) ([da6c240](https://github.com/funkadelic/ha-acwd/commit/da6c240ab16206e500d15ab5bb0905e5453b191a))
+* stop portal requests when the page has no fresh CSRF token ([#153](https://github.com/funkadelic/ha-acwd/issues/153)) ([5dcdf5a](https://github.com/funkadelic/ha-acwd/commit/5dcdf5ac490c17f08d66d5968a236885fc833951))
+* treat empty usage values from the portal as unknown instead of failing ([#152](https://github.com/funkadelic/ha-acwd/issues/152)) ([17e4c8d](https://github.com/funkadelic/ha-acwd/commit/17e4c8d06d10b127c8a2d01adaaf371536b47f5d))
+
+
+### Changed
+
+* auto-merge Dependabot PRs with the App token so release-please runs ([#146](https://github.com/funkadelic/ha-acwd/issues/146)) ([09e864a](https://github.com/funkadelic/ha-acwd/commit/09e864adba98c909619bd50cb4bef430ec5c271a))
+* bump home-assistant/actions/hassfest ([#143](https://github.com/funkadelic/ha-acwd/issues/143)) ([9a686ec](https://github.com/funkadelic/ha-acwd/commit/9a686ecee8f9e94cd500aada21f047cd8a7e10c5))
+* bump home-assistant/actions/hassfest ([#147](https://github.com/funkadelic/ha-acwd/issues/147)) ([0241b2b](https://github.com/funkadelic/ha-acwd/commit/0241b2b1478594d41f739acb9b84b33d049b7664))
+* bump user agent to chrome 158 ([#149](https://github.com/funkadelic/ha-acwd/issues/149)) ([f32ed9e](https://github.com/funkadelic/ha-acwd/commit/f32ed9e9df8fc726d1fa0c6580221fdeb6dd0d8e))
+* pre-commit autoupdate ([#144](https://github.com/funkadelic/ha-acwd/issues/144)) ([549432d](https://github.com/funkadelic/ha-acwd/commit/549432d8f57c354dcc1c40f2ce97ecab6e8db1c2))
+* run the labeler on pull_request now that pull_request_target is restricted ([#159](https://github.com/funkadelic/ha-acwd/issues/159)) ([09851ae](https://github.com/funkadelic/ha-acwd/commit/09851ae24201a6b598aa3a19c9017e9a9937ea51))
+* update mutmut requirement from &lt;4,&gt;=3.8.0 to &gt;=3.8.1,&lt;4 ([#145](https://github.com/funkadelic/ha-acwd/issues/145)) ([f508831](https://github.com/funkadelic/ha-acwd/commit/f508831de83a6d3438469e567340278bb782b3ea))
+* update pytest-homeassistant-custom-component requirement ([#139](https://github.com/funkadelic/ha-acwd/issues/139)) ([4d67c87](https://github.com/funkadelic/ha-acwd/commit/4d67c87f97d50d18de4b0cabb0469ea855541c32))
+* update pytest-homeassistant-custom-component requirement ([#142](https://github.com/funkadelic/ha-acwd/issues/142)) ([ca3311e](https://github.com/funkadelic/ha-acwd/commit/ca3311ec29eae4cc01117c242b165f7b6883c95f))
+* update pytest-mock requirement from &gt;=3.16.0 to &gt;=3.17.0 ([#140](https://github.com/funkadelic/ha-acwd/issues/140)) ([98250f5](https://github.com/funkadelic/ha-acwd/commit/98250f5cdedcba4e16d0d908fda11046a0b5124c))
+
+
+### Documentation
+
+* cover the Marketplace in the install steps ([#148](https://github.com/funkadelic/ha-acwd/issues/148)) ([86c8645](https://github.com/funkadelic/ha-acwd/commit/86c8645995bfcf6f3ef30952e0de45570b2c8dd8))
+* cover the verification code at setup and when signing in again ([#157](https://github.com/funkadelic/ha-acwd/issues/157)) ([d20e0f5](https://github.com/funkadelic/ha-acwd/commit/d20e0f5a44b452f039f33f72617a0a953b982bae))
+
 ## [1.2.0](https://github.com/funkadelic/ha-acwd/compare/v1.1.1...v1.2.0) (2026-10-23)
 
 
