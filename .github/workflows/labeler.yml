@@ -1,7 +1,6 @@
 name: Labeler
 permissions:
   contents: read
-  pull-requests: write
 
 on:
   pull_request:
@@ -9,11 +8,21 @@ on:
 
 jobs:
   label:
-    # Fork PRs get a read-only token on pull_request, so they cannot be labeled
+    # Fork PRs get no secrets on pull_request, so they cannot be labeled
     if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     steps:
+      # App token, so the workflow token on pull_request stays read-only
+      - name: Generate app token
+        id: app-token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ secrets.RELEASE_PLEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_PLEASE_APP_PRIVATE_KEY }}
+          permission-contents: read
+          permission-pull-requests: write
+
       - uses: actions/labeler@v7
         with:
-          repo-token: ${{ secrets.GITHUB_TOKEN }}
+          repo-token: ${{ steps.app-token.outputs.token }}
           sync-labels: true
