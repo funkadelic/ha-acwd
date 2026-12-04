@@ -444,16 +444,16 @@ class ACWDDataUpdateCoordinator(DataUpdateCoordinator):
         become available after midnight due to ACWD's 3-4 hour reporting delay.
 
         Only runs between midnight and noon to avoid unnecessary API calls, plus the
-        first update after setup so a new install gets yesterday's data.
+        updates after setup until yesterday's import gets an answer, so a new install gets yesterday's data.
 
         Returns yesterday's final (usage, cost) sums, or None if nothing was imported.
         """
         current_hour = dt_util.now().hour
 
-        # The first update always imports yesterday so today's import continues from yesterday's final sums
+        # After setup, yesterday is imported at any hour until one attempt gets an answer, so today's import
+        # continues from yesterday's final sums; a failed attempt is retried on the next update
         if current_hour >= MORNING_IMPORT_END_HOUR and not self._first_update:
             return
-        self._first_update = False
 
         yesterday = (dt_util.now() - timedelta(days=1)).date()
 
@@ -469,6 +469,7 @@ class ACWDDataUpdateCoordinator(DataUpdateCoordinator):
                 )
             except _NoUsageData as err:
                 _LOGGER.debug("Skipping hourly import: %s", err)
+                self._first_update = False
                 return
 
             # Import into statistics (duplicates are automatically handled)
@@ -476,6 +477,7 @@ class ACWDDataUpdateCoordinator(DataUpdateCoordinator):
             sums = await async_import_hourly_statistics(
                 self.hass, meter_number, hourly_records, date_dt, _rate_per_unit(self.entry)
             )
+            self._first_update = False
 
             _LOGGER.info(
                 "Early morning import: Updated %s hourly records for %s",

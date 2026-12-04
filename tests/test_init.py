@@ -1542,6 +1542,47 @@ class TestCoordinatorImportYesterdayCompleteData:
 
         mock_import.assert_called_once()
 
+    async def test_failed_first_import_is_retried_after_noon(self):
+        """A failed first attempt after noon leaves yesterday pending, so the next update imports it."""
+        coord = self._make_coordinator()
+        coord._first_update = True
+        data = {"objUsageGenerationResultSetTwo": [{"Hourly": "12:00 AM", "UsageValue": 2.0}]}
+        coord.client.get_usage_data.side_effect = [requests.Timeout("portal slow"), data]
+        coord.client.meter_number = "230057301"
+
+        with (
+            patch("custom_components.acwd.dt_util") as mock_dt_util,
+            patch("custom_components.acwd.async_import_hourly_statistics", new_callable=AsyncMock) as mock_import,
+        ):
+            mock_dt_util.now.return_value = datetime.datetime(2025, 12, 10, 14, 0, 0)
+
+            assert await coord._import_yesterday_complete_data() is None
+            mock_import.assert_not_called()
+            await coord._import_yesterday_complete_data()
+            await coord._import_yesterday_complete_data()  # imported once, so later afternoon updates skip it
+
+        mock_import.assert_called_once()
+        assert coord.client.get_usage_data.call_count == 2
+
+    async def test_first_import_with_no_data_is_not_retried_after_noon(self):
+        """A definite no-data answer for yesterday ends the after-noon attempts."""
+        coord = self._make_coordinator()
+        coord._first_update = True
+        coord.client.get_usage_data.return_value = {"objUsageGenerationResultSetTwo": []}
+        coord.client.meter_number = "230057301"
+
+        with (
+            patch("custom_components.acwd.dt_util") as mock_dt_util,
+            patch("custom_components.acwd.async_import_hourly_statistics", new_callable=AsyncMock) as mock_import,
+        ):
+            mock_dt_util.now.return_value = datetime.datetime(2025, 12, 10, 14, 0, 0)
+
+            await coord._import_yesterday_complete_data()
+            await coord._import_yesterday_complete_data()
+
+        mock_import.assert_not_called()
+        coord.client.get_usage_data.assert_called_once()
+
     async def test_runs_during_morning_hours(self):
         """Runs import when current hour < MORNING_IMPORT_END_HOUR, using yesterday's date throughout."""
         coord = self._make_coordinator()
