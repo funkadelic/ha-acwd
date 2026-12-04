@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 #### From 1.3.0
 
-1.3.0 shipped a few hours earlier. If you're upgrading from 1.2.x, these notes apply too.
+_1.3.0 shipped a few hours earlier. If you're upgrading from 1.2.x, these notes apply too._
 
 As of December 1, 2026, ACWD's portal asks for a one-time verification code when you sign in, sent to your phone or email. This release is a first pass at handling it. Home Assistant starts a reauthentication flow and prompts you for the code, and the integration then tries to keep that sign-in active so you aren't asked again on every update. ACWD's own phone app also appears to sign you out after a while and ask for a new code, even with Face ID turned on, so for now expect to enter a code now and then (Home Assistant shows a card in Settings → Repairs when your sign-in expires). Quick follow-up releases may adjust how the integration keeps you signed in, with the goal of holding that session open indefinitely.
 
