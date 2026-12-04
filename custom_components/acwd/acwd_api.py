@@ -8,7 +8,8 @@ Exception handling patterns:
   IndexError); raises on network errors (Timeout, ConnectionError) and HTTP errors
   (HTTPError via raise_for_status). Network/HTTP exceptions propagate for
   infrastructure-level failure handling.
-  login() raises MfaRequired when the portal answers with the one-time-code challenge.
+  login() raises MfaRequired when the portal answers with the one-time-code challenge,
+  and AccountMigrationRequired when the account must be migrated on the ACWD website.
 - get_usage_data(): returns None on parse or data failures; raises RuntimeError if
   called before login(); raises on network errors from LoadWaterUsage. Callers check
   None for graceful degradation.
@@ -18,7 +19,8 @@ Exception handling patterns:
 - restore_session(), session_cookies, session_valid(): resume a session from whitelisted
   cookies; network errors propagate and no cookie value is logged.
 - send_code(), verify_code(): finish a challenged login on the client that raised MfaRequired.
-  verify_code() returns False only for a wrong code; SessionExpired means restart from login().
+  verify_code() returns False only for a wrong code; SessionExpired means restart from login();
+  AccountMigrationRequired propagates as it does from login().
 """
 
 import logging
@@ -83,6 +85,13 @@ class InvalidCredentials(Exception):
 
     def __init__(self):
         super().__init__("ACWD rejected the username or password")
+
+
+class AccountMigrationRequired(Exception):
+    """The portal will not log in until the account is migrated on its website."""
+
+    def __init__(self):
+        super().__init__("ACWD says this account needs to be migrated on portal.acwd.org before Home Assistant can sign in")
 
 
 class SessionExpired(Exception):
@@ -174,7 +183,8 @@ class ACWDClient:
         Calls validate_response.json(); non-ValueError exceptions (e.g.
         RuntimeError) propagate to the caller. On success, stores user_info
         and calls _navigate_to_dashboard; returns True. Raises InvalidCredentials
-        when the portal rejects the login and MfaRequired when it wants a code.
+        when the portal rejects the login, MfaRequired when it wants a code and
+        AccountMigrationRequired when the account must be migrated first.
         Returns False for any other failure.
 
         Args:
@@ -194,7 +204,7 @@ class ACWDClient:
 
             if result.get(KEY_D) == "Migrated User Found":
                 _LOGGER.error("Account requires migration")
-                return False
+                raise AccountMigrationRequired
 
             # Parse the inner JSON (it's a JSON string inside 'd')
             login_data = parse_api_response(result, endpoint="validateLogin")
@@ -246,7 +256,7 @@ class ACWDClient:
             return False
 
     def login(self):
-        """Log in to the ACWD portal; raises InvalidCredentials or MfaRequired, returns False on other failures."""
+        """Log in to the ACWD portal; raises InvalidCredentials, MfaRequired or AccountMigrationRequired; False otherwise."""
         # Cookies stay: hourly re-login over the same jar is the long-proven path.
         self.logged_in = False
         self.user_info = {}
@@ -556,6 +566,7 @@ class ACWDClient:
         """Submit the one-time code: True once logged in, False for a wrong code (retry on this instance).
 
         Raises SessionExpired when the step is locked, lapsed or unreadable; restart from login().
+        Raises AccountMigrationRequired when the portal wants the account migrated first.
         """
         if self._mfa_channel is None:
             raise RuntimeError("Call send_code() before verify_code().")

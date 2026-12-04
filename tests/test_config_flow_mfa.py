@@ -12,7 +12,7 @@ from homeassistant.config_entries import SOURCE_USER
 from homeassistant.data_entry_flow import FlowResultType
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.acwd.acwd_api import ACWDClient, InvalidCredentials, MfaRequired, SessionExpired
+from custom_components.acwd.acwd_api import AccountMigrationRequired, ACWDClient, InvalidCredentials, MfaRequired, SessionExpired
 from custom_components.acwd.const import DOMAIN, MFA_CHANNEL_EMAIL, MFA_CHANNEL_SMS
 from tests.test_acwd_api import _validate_login_response
 from tests.test_acwd_api_mfa import CHALLENGE, EMAIL, PHONE, _code_login_get, _code_login_post
@@ -381,7 +381,7 @@ async def test_reauth_rejected_password_asks_for_new_password(hass, mock_setup_e
     entry = _reauth_entry(hass)
     clients = [
         _fake_client(login=MagicMock(side_effect=InvalidCredentials())),
-        _fake_client(login=MagicMock(return_value=False)),
+        _fake_client(login=MagicMock(side_effect=InvalidCredentials())),
         _fake_client(login=MagicMock(side_effect=MfaRequired(PHONE, None))),
     ]
     with patch(CLIENT_PATH, side_effect=clients) as client_cls:
@@ -402,6 +402,23 @@ async def test_reauth_rejected_password_asks_for_new_password(hass, mock_setup_e
     assert entry.data["password"] == "newpass"  # NOSONAR
     assert entry.data["username"] == "testuser"
     assert client_cls.call_args_list[2].args == ("testuser", "newpass")
+
+
+@pytest.mark.parametrize("on_password_step", [False, True])
+async def test_reauth_portal_fault_is_not_a_rejected_password(hass, mock_setup_entry, on_password_step):
+    """A failed login that is not a rejection shows cannot_connect instead of asking for the password."""
+    entry = _reauth_entry(hass)
+    clients = [_fake_client(login=MagicMock(return_value=False))]
+    if on_password_step:
+        clients.insert(0, _fake_client(login=MagicMock(side_effect=InvalidCredentials())))
+    with patch(CLIENT_PATH, side_effect=clients):
+        result = await _submit(hass, await _start_reauth(hass, entry), {})
+        if on_password_step:
+            result = await _submit(hass, result, {"password": "newpass"})
+
+    assert result["step_id"] == "reauth_confirm"
+    assert result["errors"] == {"base": "cannot_connect"}
+    assert entry.data["password"] == USER_INPUT["password"]
 
 
 async def test_reauth_rejected_password_end_to_end(hass, mock_setup_entry):
@@ -426,12 +443,33 @@ async def test_reauth_rejected_password_end_to_end(hass, mock_setup_entry):
     assert passwords == [USER_INPUT["password"], "newpass"]
 
 
+@pytest.mark.parametrize("on_verify", [False, True])
+async def test_reauth_migration_restarts_without_saving(hass, mock_setup_entry, on_verify):
+    """A migration answer at login or code verification restarts reauth with its own error and keeps the entry."""
+    entry = _reauth_entry(hass)
+    original = dict(entry.data)
+    if on_verify:
+        client = _fake_client(
+            login=MagicMock(side_effect=MfaRequired(PHONE, None)), verify_code=MagicMock(side_effect=AccountMigrationRequired())
+        )
+    else:
+        client = _fake_client(login=MagicMock(side_effect=AccountMigrationRequired()))
+    with patch(CLIENT_PATH, return_value=client):
+        result = await _submit(hass, await _start_reauth(hass, entry), {})
+        if on_verify:
+            result = await _submit(hass, result, {"code": "123456"})
+
+    assert result["step_id"] == "reauth_confirm"
+    assert result["errors"] == {"base": "account_migration"}
+    assert entry.data == original
+
+
 async def test_reauth_password_kept_until_verified(hass, mock_setup_entry):
     """A new password is not saved when the code step expires."""
     entry = _reauth_entry(hass)
     original = dict(entry.data)
     clients = [
-        _fake_client(login=MagicMock(return_value=False)),
+        _fake_client(login=MagicMock(side_effect=InvalidCredentials())),
         _fake_client(login=MagicMock(side_effect=MfaRequired(PHONE, None)), verify_code=MagicMock(side_effect=SessionExpired())),
     ]
     with patch(CLIENT_PATH, side_effect=clients):
@@ -511,7 +549,7 @@ async def test_reauth_form_placeholders_match_strings(hass):
         "step"
     ]
     entry = _reauth_entry(hass)
-    with patch(CLIENT_PATH, return_value=_fake_client(login=MagicMock(return_value=False))):
+    with patch(CLIENT_PATH, return_value=_fake_client(login=MagicMock(side_effect=InvalidCredentials()))):
         flow = await _start_reauth(hass, entry)
         confirm = await hass.config_entries.flow.async_configure(flow["flow_id"])
         password = await _submit(hass, confirm, {})

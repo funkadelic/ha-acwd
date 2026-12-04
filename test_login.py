@@ -54,6 +54,7 @@ ACWDClient = _api_mod.ACWDClient
 MfaRequired = _api_mod.MfaRequired
 SessionExpired = _api_mod.SessionExpired
 InvalidCredentials = _api_mod.InvalidCredentials
+AccountMigrationRequired = _api_mod.AccountMigrationRequired
 MFA_CHANNEL_SMS = _const_mod.MFA_CHANNEL_SMS
 MFA_CHANNEL_EMAIL = _const_mod.MFA_CHANNEL_EMAIL
 DATE_FORMAT_SLASH_MDY = _const_mod.DATE_FORMAT_SLASH_MDY
@@ -133,6 +134,9 @@ def login_client(username, password):
         return _login_client(username, password)
     except _api_mod.requests.RequestException as err:
         print(f"[FAIL] Network error during login: {type(err).__name__}")
+        return None
+    except AccountMigrationRequired as err:  # from login() or verify_code()
+        print(f"[FAIL] {err}")
         return None
 
 

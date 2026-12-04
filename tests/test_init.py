@@ -1185,6 +1185,16 @@ class TestCoordinatorAsyncUpdateData:
         with pytest.raises(ConfigEntryAuthFailed, match="rejected the saved username or password"):
             await coord._async_update_data()
 
+    async def test_migration_required_is_a_failed_update(self):
+        """An account awaiting migration logs a failed update instead of starting reauth."""
+        from custom_components.acwd.acwd_api import AccountMigrationRequired
+
+        coord = self._make_coordinator()
+        coord.client.login.side_effect = AccountMigrationRequired()
+
+        with pytest.raises(UpdateFailed, match=r"needs to be migrated on portal\.acwd\.org"):
+            await coord._async_update_data()
+
     async def test_persist_writes_changed_cookies(self):
         """Changed cookies are written to the entry alongside the existing data."""
         coord = self._ready(self._make_coordinator())
@@ -1947,6 +1957,31 @@ class TestServiceSharedSession:
             pytest.raises(HomeAssistantError, match="Verification code required"),
         ):
             await handle_import_daily(call_obj)
+
+    @pytest.mark.parametrize("daily", [False, True])
+    @pytest.mark.parametrize(
+        ("exc_name", "message"),
+        [
+            ("InvalidCredentials", r"^ACWD rejected the saved username or password$"),
+            ("AccountMigrationRequired", r"^ACWD says this account needs to be migrated"),
+        ],
+    )
+    async def test_service_login_refusal_names_the_cause(self, daily, exc_name, message):
+        """A rejected password or pending migration in either service names the cause, not a generic import error."""
+        from custom_components.acwd import acwd_api
+
+        stub = _stub_with_real_client()
+        call_obj = _hourly_call(stub)
+        handler = handle_import_hourly
+        if daily:
+            call_obj.data = {"start_date": datetime.date(2025, 12, 1), "end_date": datetime.date(2025, 12, 5)}
+            handler = handle_import_daily
+
+        with (
+            patch.object(stub.client, "login", side_effect=getattr(acwd_api, exc_name)()),
+            pytest.raises(HomeAssistantError, match=message),
+        ):
+            await handler(call_obj)
 
     async def test_service_calls_serialize_on_shared_session_lock(self):
         """Two concurrent service calls never overlap their portal work."""

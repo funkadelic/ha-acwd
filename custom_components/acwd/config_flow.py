@@ -15,7 +15,7 @@ from homeassistant.core import callback
 from homeassistant.data_entry_flow import FlowResult
 from homeassistant.helpers.selector import SelectSelector, SelectSelectorConfig, SelectSelectorMode
 
-from .acwd_api import ACWDClient, InvalidCredentials, MfaRequired, SessionExpired
+from .acwd_api import AccountMigrationRequired, ACWDClient, InvalidCredentials, MfaRequired, SessionExpired
 from .const import (
     CONF_CHANNEL,
     CONF_RATE_PER_UNIT,
@@ -74,10 +74,10 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         """Run a blocking client call; return (value, error_key)."""
         try:
             return await self.hass.async_add_executor_job(func, *args), None
-        except MfaRequired, SessionExpired:
+        except MfaRequired, SessionExpired, InvalidCredentials:
             raise
-        except InvalidCredentials:
-            return False, None
+        except AccountMigrationRequired:
+            return None, "account_migration"
         except requests.RequestException as err:
             _LOGGER.warning("Connection error reaching the ACWD portal: %s", err)
             return None, "cannot_connect"
@@ -150,12 +150,15 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         except MfaRequired as challenge:
             self._challenge = challenge
             return await self._async_route_challenge()
-        if error:
-            return self._async_show_start(error)
-        if not logged_in:
+        except InvalidCredentials:
             if self.source == config_entries.SOURCE_REAUTH:
                 return await self.async_step_reauth_password()
             return self._async_show_start("invalid_auth")
+        if error:
+            return self._async_show_start(error)
+        if not logged_in:
+            # A portal fault, not a rejected password.
+            return self._async_show_start("cannot_connect")
         return await self._async_finish()
 
     async def _async_route_challenge(self) -> config_entries.ConfigFlowResult:
@@ -211,6 +214,8 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 return self._async_show_start("code_expired")
             if verified:
                 return await self._async_finish()
+            if error == "account_migration":
+                return self._async_show_start(error)
             errors["base"] = error
         masked = getattr(self._challenge, MFA_CHANNEL_MASKED_ATTR[self._channel])
         return self.async_show_form(
