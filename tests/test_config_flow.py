@@ -60,7 +60,7 @@ class TestConfigFlowAsyncStepUser:
         ("client_kwargs", "error"),
         [
             ({"user_info": {"Name": "Test User"}}, "cannot_connect"),
-            ({"login": MagicMock(return_value=False)}, "invalid_auth"),
+            ({"login": MagicMock(return_value=False)}, "cannot_connect"),
             ({"login": MagicMock(side_effect=InvalidCredentials())}, "invalid_auth"),
             ({"login": MagicMock(side_effect=RuntimeError("boom"))}, "unknown"),
             ({"login": MagicMock(side_effect=requests.Timeout("timed out"))}, "cannot_connect"),

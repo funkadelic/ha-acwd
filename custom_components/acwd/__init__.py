@@ -197,6 +197,8 @@ async def handle_import_hourly(call: ServiceCall) -> None:
 
     except MfaRequired as err:
         raise HomeAssistantError(ERROR_MFA_REQUIRED) from err
+    except InvalidCredentials as err:
+        raise HomeAssistantError(ERROR_INVALID_AUTH) from err
     except (requests.Timeout, requests.ConnectionError) as err:
         raise HomeAssistantError(f"Network error communicating with ACWD portal: {err}") from err
     except ServiceValidationError, HomeAssistantError:
@@ -240,6 +242,8 @@ async def handle_import_daily(call: ServiceCall) -> None:
 
     except MfaRequired as err:
         raise HomeAssistantError(ERROR_MFA_REQUIRED) from err
+    except InvalidCredentials as err:
+        raise HomeAssistantError(ERROR_INVALID_AUTH) from err
     except (requests.Timeout, requests.ConnectionError) as err:
         raise HomeAssistantError(f"Network error communicating with ACWD portal: {err}") from err
     except ServiceValidationError, HomeAssistantError:

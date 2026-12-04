@@ -1948,6 +1948,24 @@ class TestServiceSharedSession:
         ):
             await handle_import_daily(call_obj)
 
+    @pytest.mark.parametrize("daily", [False, True])
+    async def test_service_rejected_password_raises_invalid_auth(self, daily):
+        """A rejected password in either service names the rejection, not a generic import error."""
+        from custom_components.acwd.acwd_api import InvalidCredentials
+
+        stub = _stub_with_real_client()
+        call_obj = _hourly_call(stub)
+        handler = handle_import_hourly
+        if daily:
+            call_obj.data = {"start_date": datetime.date(2025, 12, 1), "end_date": datetime.date(2025, 12, 5)}
+            handler = handle_import_daily
+
+        with (
+            patch.object(stub.client, "login", side_effect=InvalidCredentials()),
+            pytest.raises(HomeAssistantError, match=r"^ACWD rejected the saved username or password$"),
+        ):
+            await handler(call_obj)
+
     async def test_service_calls_serialize_on_shared_session_lock(self):
         """Two concurrent service calls never overlap their portal work."""
         client = MagicMock()
