@@ -294,7 +294,7 @@ class ACWDDataUpdateCoordinator(DataUpdateCoordinator):
         self.client = client
         self.entry = entry
         self._last_hourly_import_date = None
-        self._yesterday_pending = True
+        self._yesterday_done = None  # the last date whose import got an answer
         self.client_lock = asyncio.Lock()
         self._cancel_keepalive = None
         self._keepalive_retrying = False
@@ -459,19 +459,17 @@ class ACWDDataUpdateCoordinator(DataUpdateCoordinator):
         This catches yesterday's final hours (typically 9 PM - 11 PM) that only
         become available after midnight due to ACWD's 3-4 hour reporting delay.
 
-        Only runs between midnight and noon to avoid unnecessary API calls, plus the
-        updates after setup until yesterday's import gets an answer, so a new install gets yesterday's data.
+        Runs every update between midnight and noon. After noon it runs only until yesterday's import gets an
+        answer, so a new install, a restart or a morning of portal failures still gets yesterday's data.
 
         Returns yesterday's final (usage, cost) sums, or None if nothing was imported.
         """
         current_hour = dt_util.now().hour
-
-        # After setup, yesterday is imported at any hour until one attempt gets an answer, so today's import
-        # continues from yesterday's final sums; a failed attempt is retried on the next update
-        if current_hour >= MORNING_IMPORT_END_HOUR and not self._yesterday_pending:
-            return
-
         yesterday = (dt_util.now() - timedelta(days=1)).date()
+
+        # A failed attempt leaves yesterday pending, so the next update tries again even after noon
+        if current_hour >= MORNING_IMPORT_END_HOUR and self._yesterday_done == yesterday:
+            return
 
         try:
             _LOGGER.debug("Early morning check: Importing complete data for %s", yesterday)
@@ -487,7 +485,7 @@ class ACWDDataUpdateCoordinator(DataUpdateCoordinator):
                 _LOGGER.debug("Skipping hourly import: %s", err)
                 # Only an answer with no records ends the retries; a failed fetch is tried again next update
                 if not isinstance(err, _NoPortalAnswer):
-                    self._yesterday_pending = False
+                    self._yesterday_done = yesterday
                 return
 
             # Import into statistics (duplicates are automatically handled)
@@ -495,7 +493,7 @@ class ACWDDataUpdateCoordinator(DataUpdateCoordinator):
             sums = await async_import_hourly_statistics(
                 self.hass, meter_number, hourly_records, date_dt, _rate_per_unit(self.entry)
             )
-            self._yesterday_pending = False
+            self._yesterday_done = yesterday
 
             _LOGGER.info(
                 "Early morning import: Updated %s hourly records for %s",

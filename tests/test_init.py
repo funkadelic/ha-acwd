@@ -922,7 +922,7 @@ def _make_stub_coordinator(client=None):
         client=client,
         entry=_make_mock_entry(),
         _last_hourly_import_date=None,
-        _yesterday_pending=False,
+        _yesterday_done=None,
         client_lock=asyncio.Lock(),
     )
     for name in (
@@ -1521,15 +1521,15 @@ class TestCoordinatorImportYesterdayCompleteData:
             client=client,
             entry=entry,
             _last_hourly_import_date=None,
-            _yesterday_pending=False,
+            _yesterday_done=None,
         )
         coord._import_yesterday_complete_data = ACWDDataUpdateCoordinator._import_yesterday_complete_data.__get__(coord)
         return coord
 
-    async def test_yesterday_pending_imports_yesterday_after_noon(self):
+    async def test_pending_yesterday_is_imported_after_noon(self):
         """The first update after setup imports yesterday even after noon; later afternoon updates skip it."""
         coord = self._make_coordinator()
-        coord._yesterday_pending = True
+        coord._yesterday_done = None  # pending
         coord.client.get_usage_data.return_value = {"objUsageGenerationResultSetTwo": [{"Hourly": "12:00 AM", "UsageValue": 2.0}]}
         coord.client.meter_number = "230057301"
 
@@ -1547,7 +1547,7 @@ class TestCoordinatorImportYesterdayCompleteData:
     async def test_failed_first_import_is_retried_after_noon(self):
         """A failed first attempt after noon leaves yesterday pending, so the next update imports it."""
         coord = self._make_coordinator()
-        coord._yesterday_pending = True
+        coord._yesterday_done = None  # pending
         data = {"objUsageGenerationResultSetTwo": [{"Hourly": "12:00 AM", "UsageValue": 2.0}]}
         coord.client.get_usage_data.side_effect = [requests.Timeout("portal slow"), data]
         coord.client.meter_number = "230057301"
@@ -1569,7 +1569,7 @@ class TestCoordinatorImportYesterdayCompleteData:
     async def test_first_import_is_retried_after_noon_when_the_portal_returns_nothing(self):
         """An error page or bad response (no data at all) is a failed fetch, so the next update tries again."""
         coord = self._make_coordinator()
-        coord._yesterday_pending = True
+        coord._yesterday_done = None  # pending
         data = {"objUsageGenerationResultSetTwo": [{"Hourly": "12:00 AM", "UsageValue": 2.0}]}
         coord.client.get_usage_data.side_effect = [None, data]
         coord.client.meter_number = "230057301"
@@ -1588,7 +1588,7 @@ class TestCoordinatorImportYesterdayCompleteData:
     async def test_first_import_with_no_data_is_not_retried_after_noon(self):
         """A definite no-data answer for yesterday ends the after-noon attempts."""
         coord = self._make_coordinator()
-        coord._yesterday_pending = True
+        coord._yesterday_done = None  # pending
         coord.client.get_usage_data.return_value = {"objUsageGenerationResultSetTwo": []}
         coord.client.meter_number = "230057301"
 
@@ -1635,9 +1635,27 @@ class TestCoordinatorImportYesterdayCompleteData:
                 coord.hass, "230057301", hourly_records, mock_midnight.return_value, DEFAULT_RATE_PER_UNIT
             )
 
-    async def test_skips_after_morning_hours(self):
-        """Skips import when current hour >= MORNING_IMPORT_END_HOUR."""
+    async def test_a_new_yesterday_is_pending_after_a_failed_morning(self):
+        """A day imported earlier does not count for a new yesterday, so a morning of failures is retried after noon."""
         coord = self._make_coordinator()
+        coord._yesterday_done = datetime.date(2025, 12, 8)
+        coord.client.get_usage_data.return_value = {"objUsageGenerationResultSetTwo": [{"Hourly": "12:00 AM", "UsageValue": 2.0}]}
+        coord.client.meter_number = "230057301"
+
+        with (
+            patch("custom_components.acwd.dt_util") as mock_dt_util,
+            patch("custom_components.acwd.async_import_hourly_statistics", new_callable=AsyncMock) as mock_import,
+        ):
+            mock_dt_util.now.return_value = datetime.datetime(2025, 12, 10, 14, 0, 0)
+            await coord._import_yesterday_complete_data()
+
+        mock_import.assert_called_once()
+        assert coord._yesterday_done == datetime.date(2025, 12, 9)
+
+    async def test_skips_after_morning_hours(self):
+        """Skips import when current hour >= MORNING_IMPORT_END_HOUR and yesterday is already imported."""
+        coord = self._make_coordinator()
+        coord._yesterday_done = datetime.date(2025, 12, 9)
 
         with (
             patch("custom_components.acwd.dt_util") as mock_dt_util,
@@ -1657,6 +1675,7 @@ class TestCoordinatorImportYesterdayCompleteData:
     async def test_skips_exactly_at_noon_boundary(self):
         """Skips import when current hour == MORNING_IMPORT_END_HOUR exactly (boundary of >=)."""
         coord = self._make_coordinator()
+        coord._yesterday_done = datetime.date(2025, 12, 9)
 
         with (
             patch("custom_components.acwd.dt_util") as mock_dt_util,
@@ -1987,14 +2006,14 @@ def _service_call(hass, **data):
 _PAST = datetime.date.today() - datetime.timedelta(days=2)
 
 
-@pytest.mark.parametrize(
-    ("handler", "importer", "data"),
-    [
-        (handle_import_hourly, "async_import_hourly_statistics", {"date": _PAST, "granularity": "hourly"}),
-        (handle_import_hourly, "async_import_quarter_hourly_statistics", {"date": _PAST, "granularity": "quarter_hourly"}),
-        (handle_import_daily, "async_import_daily_statistics", {"start_date": _PAST, "end_date": _PAST}),
-    ],
-)
+_IMPORT_SERVICES = [
+    (handle_import_hourly, "async_import_hourly_statistics", {"date": _PAST, "granularity": "hourly"}),
+    (handle_import_hourly, "async_import_quarter_hourly_statistics", {"date": _PAST, "granularity": "quarter_hourly"}),
+    (handle_import_daily, "async_import_daily_statistics", {"start_date": _PAST, "end_date": _PAST}),
+]
+
+
+@pytest.mark.parametrize(("handler", "importer", "data"), _IMPORT_SERVICES)
 async def test_import_services_wait_for_saved_statistics_first(handler, importer, data):
     """Each import service waits for earlier imports to save before it reads and writes totals."""
     order = MagicMock()
@@ -2009,13 +2028,14 @@ async def test_import_services_wait_for_saved_statistics_first(handler, importer
     assert [c[0] for c in order.mock_calls] == ["wait", "importer"]
 
 
-async def test_import_service_does_not_import_when_the_wait_fails():
+@pytest.mark.parametrize(("handler", "importer", "data"), _IMPORT_SERVICES)
+async def test_import_service_does_not_import_when_the_wait_fails(handler, importer, data):
     """If waiting for the recorder fails, nothing is imported and the service reports the error."""
-    call = _service_call(_make_mock_hass(), date=_PAST, granularity="hourly")
+    call = _service_call(_make_mock_hass(), **data)
     with (
         patch("custom_components.acwd._async_wait_for_saved_statistics", AsyncMock(side_effect=RuntimeError("recorder gone"))),
-        patch("custom_components.acwd.async_import_hourly_statistics", new_callable=AsyncMock) as importer,
+        patch(f"custom_components.acwd.{importer}", new_callable=AsyncMock) as mock_importer,
         pytest.raises(HomeAssistantError, match="recorder gone"),
     ):
-        await handle_import_hourly(call)
-    importer.assert_not_called()
+        await handler(call)
+    mock_importer.assert_not_called()
