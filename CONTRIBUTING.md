@@ -159,6 +159,7 @@ custom_components/acwd/
 ├── config_flow.py     # Configuration UI flow
 ├── const.py           # Constants and unit conversions
 ├── coordinator.py     # Update coordinator, session keepalive, imports
+├── cost.py            # Hourly water cost statistic
 ├── entity.py          # Base entity shared by the sensors
 ├── helpers.py         # Shared utilities (parsing, timezone)
 ├── sensor.py          # Sensor entities (billing cycle data)
