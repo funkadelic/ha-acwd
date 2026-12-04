@@ -1,9 +1,13 @@
 """Re-imports against a real recorder: the rows after a re-imported day must continue from its new final sum."""
 
+import threading
+from dataclasses import dataclass
 from datetime import date, datetime
 
 import pytest
+from homeassistant.components.recorder import get_instance
 from homeassistant.components.recorder.statistics import statistics_during_period
+from homeassistant.components.recorder.tasks import RecorderTask
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.components.recorder.common import async_wait_recording_done
 
@@ -32,9 +36,21 @@ async def _sums(hass, statistic_id):
     return [row["sum"] for row in rows.get(statistic_id, [])]
 
 
-async def _import_hours(hass, day, gallons):
-    await async_import_hourly_statistics(hass, METER, _hours(gallons), _midnight(day), RATE)
-    await async_wait_recording_done(hass)
+async def _import_hours(hass, day, gallons, previous_sums=None, *, wait=True):
+    sums = await async_import_hourly_statistics(hass, METER, _hours(gallons), _midnight(day), RATE, previous_sums)
+    if wait:
+        await async_wait_recording_done(hass)
+    return sums
+
+
+@dataclass(slots=True)
+class _HoldRecorder(RecorderTask):
+    """Keep the recorder busy until released, so imports queued meanwhile read stale data."""
+
+    release: threading.Event
+
+    def run(self, instance):
+        self.release.wait(10)
 
 
 @pytest.fixture
@@ -86,3 +102,50 @@ async def test_reimporting_a_daily_range_shifts_the_days_after_it(recorder):
     await _import([date(2025, 12, 1)], 15.0)
 
     assert await _sums(hass, DAILY_ID) == pytest.approx([15, 25, 35])
+
+
+async def test_same_day_twice_while_the_recorder_lags(recorder):
+    """Two imports of one day that both read before either is saved move the later rows once, not twice."""
+    hass = recorder
+    await _import_hours(hass, date(2025, 12, 1), 1.0)
+    await _import_hours(hass, date(2025, 12, 2), 1.0)
+
+    release = threading.Event()
+    get_instance(hass).queue_task(_HoldRecorder(release))
+    await _import_hours(hass, date(2025, 12, 1), 2.0, wait=False)
+    await _import_hours(hass, date(2025, 12, 1), 2.0, wait=False)
+    release.set()
+    await async_wait_recording_done(hass)
+
+    sums = await _sums(hass, USAGE_ID)
+    assert sums[24] == pytest.approx(49)
+    assert sums[-1] == pytest.approx(72)
+
+
+async def test_backfilling_a_missing_day_moves_the_days_after_it(recorder):
+    """A day imported into a gap continues from the day before, and the days after it follow."""
+    hass = recorder
+    await _import_hours(hass, date(2025, 12, 1), 1.0)
+    await _import_hours(hass, date(2025, 12, 3), 1.0)  # built on Dec 1, since Dec 2 is missing
+
+    await _import_hours(hass, date(2025, 12, 2), 1.0)
+
+    sums = await _sums(hass, USAGE_ID)
+    assert sums[47] == pytest.approx(48)
+    assert sums[48] == pytest.approx(49)
+    assert sums[-1] == pytest.approx(72)
+
+
+async def test_update_imports_yesterday_then_today_in_one_go(recorder):
+    """The coordinator re-imports yesterday and imports today in one update, before the recorder saves either."""
+    hass = recorder
+    await _import_hours(hass, date(2025, 12, 1), 1.0)
+    await _import_hours(hass, date(2025, 12, 2), 1.0)
+
+    yesterday = await _import_hours(hass, date(2025, 12, 1), 2.0, wait=False)
+    await _import_hours(hass, date(2025, 12, 2), 1.0, yesterday)
+
+    sums = await _sums(hass, USAGE_ID)
+    assert sums[23] == pytest.approx(48)
+    assert sums[24] == pytest.approx(49)
+    assert sums[-1] == pytest.approx(72)

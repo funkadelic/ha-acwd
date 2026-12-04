@@ -74,12 +74,15 @@ def make_baseline_mock(statistic_id, start, sum_value):
 
 
 def during_period_from(get_last_stats):
-    """Return a statistics_during_period stand-in serving get_last_stats rows in [start, end), oldest first."""
+    """Return a statistics_during_period stand-in serving get_last_stats rows in [start, end), oldest first.
+
+    An end of None means no upper bound, as in the recorder.
+    """
 
     def _during(hass, start, end, statistic_ids, *_args):
         (statistic_id,) = statistic_ids
         rows = get_last_stats(hass, 10_000, statistic_id, True, {"sum"}).get(statistic_id, [])
-        rows = [r for r in rows if start <= _ensure_datetime(r["start"]) < end]
+        rows = [r for r in rows if start <= _ensure_datetime(r["start"]) and (end is None or _ensure_datetime(r["start"]) < end)]
         return {statistic_id: list(reversed(rows))} if rows else {}
 
     return _during

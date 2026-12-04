@@ -129,13 +129,17 @@ class _NoUsageData(HomeAssistantError):
     """A usage fetch came back with nothing to import; the message says what was missing."""
 
 
+class _NoPortalAnswer(_NoUsageData):
+    """The portal returned no usable response (an error page, bad JSON, no meter), so the fetch is worth retrying."""
+
+
 async def _async_fetch_records(hass: HomeAssistant, client: ACWDClient, what, *args) -> tuple[str, list]:
     """Fetch client.get_usage_data(*args) and return (meter_number, records), or raise _NoUsageData."""
     data = await _async_client_job(hass, client.get_usage_data, *args)
     if not data:
-        raise _NoUsageData(f"No data returned for {what}")
+        raise _NoPortalAnswer(f"No data returned for {what}")
     if not client.meter_number:
-        raise _NoUsageData("Meter number not available")
+        raise _NoPortalAnswer("Meter number not available")
     records = data.get("objUsageGenerationResultSetTwo", [])
     if not records:
         raise _NoUsageData(f"No usage records available for {what}")
@@ -278,7 +282,7 @@ class ACWDDataUpdateCoordinator(DataUpdateCoordinator):
         self.client = client
         self.entry = entry
         self._last_hourly_import_date = None
-        self._first_update = True
+        self._yesterday_pending = True
         self.client_lock = asyncio.Lock()
         self._cancel_keepalive = None
         self._keepalive_retrying = False
@@ -452,7 +456,7 @@ class ACWDDataUpdateCoordinator(DataUpdateCoordinator):
 
         # After setup, yesterday is imported at any hour until one attempt gets an answer, so today's import
         # continues from yesterday's final sums; a failed attempt is retried on the next update
-        if current_hour >= MORNING_IMPORT_END_HOUR and not self._first_update:
+        if current_hour >= MORNING_IMPORT_END_HOUR and not self._yesterday_pending:
             return
 
         yesterday = (dt_util.now() - timedelta(days=1)).date()
@@ -469,7 +473,9 @@ class ACWDDataUpdateCoordinator(DataUpdateCoordinator):
                 )
             except _NoUsageData as err:
                 _LOGGER.debug("Skipping hourly import: %s", err)
-                self._first_update = False
+                # Only an answer with no records ends the retries; a failed fetch is tried again next update
+                if not isinstance(err, _NoPortalAnswer):
+                    self._yesterday_pending = False
                 return
 
             # Import into statistics (duplicates are automatically handled)
@@ -477,7 +483,7 @@ class ACWDDataUpdateCoordinator(DataUpdateCoordinator):
             sums = await async_import_hourly_statistics(
                 self.hass, meter_number, hourly_records, date_dt, _rate_per_unit(self.entry)
             )
-            self._first_update = False
+            self._yesterday_pending = False
 
             _LOGGER.info(
                 "Early morning import: Updated %s hourly records for %s",

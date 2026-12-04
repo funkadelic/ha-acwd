@@ -920,7 +920,7 @@ def _make_stub_coordinator(client=None):
         client=client,
         entry=_make_mock_entry(),
         _last_hourly_import_date=None,
-        _first_update=False,
+        _yesterday_pending=False,
         client_lock=asyncio.Lock(),
     )
     for name in (
@@ -1519,15 +1519,15 @@ class TestCoordinatorImportYesterdayCompleteData:
             client=client,
             entry=entry,
             _last_hourly_import_date=None,
-            _first_update=False,
+            _yesterday_pending=False,
         )
         coord._import_yesterday_complete_data = ACWDDataUpdateCoordinator._import_yesterday_complete_data.__get__(coord)
         return coord
 
-    async def test_first_update_imports_yesterday_after_noon(self):
+    async def test_yesterday_pending_imports_yesterday_after_noon(self):
         """The first update after setup imports yesterday even after noon; later afternoon updates skip it."""
         coord = self._make_coordinator()
-        coord._first_update = True
+        coord._yesterday_pending = True
         coord.client.get_usage_data.return_value = {"objUsageGenerationResultSetTwo": [{"Hourly": "12:00 AM", "UsageValue": 2.0}]}
         coord.client.meter_number = "230057301"
 
@@ -1545,7 +1545,7 @@ class TestCoordinatorImportYesterdayCompleteData:
     async def test_failed_first_import_is_retried_after_noon(self):
         """A failed first attempt after noon leaves yesterday pending, so the next update imports it."""
         coord = self._make_coordinator()
-        coord._first_update = True
+        coord._yesterday_pending = True
         data = {"objUsageGenerationResultSetTwo": [{"Hourly": "12:00 AM", "UsageValue": 2.0}]}
         coord.client.get_usage_data.side_effect = [requests.Timeout("portal slow"), data]
         coord.client.meter_number = "230057301"
@@ -1564,10 +1564,29 @@ class TestCoordinatorImportYesterdayCompleteData:
         mock_import.assert_called_once()
         assert coord.client.get_usage_data.call_count == 2
 
+    async def test_first_import_is_retried_after_noon_when_the_portal_returns_nothing(self):
+        """An error page or bad response (no data at all) is a failed fetch, so the next update tries again."""
+        coord = self._make_coordinator()
+        coord._yesterday_pending = True
+        data = {"objUsageGenerationResultSetTwo": [{"Hourly": "12:00 AM", "UsageValue": 2.0}]}
+        coord.client.get_usage_data.side_effect = [None, data]
+        coord.client.meter_number = "230057301"
+
+        with (
+            patch("custom_components.acwd.dt_util") as mock_dt_util,
+            patch("custom_components.acwd.async_import_hourly_statistics", new_callable=AsyncMock) as mock_import,
+        ):
+            mock_dt_util.now.return_value = datetime.datetime(2025, 12, 10, 14, 0, 0)
+
+            await coord._import_yesterday_complete_data()
+            await coord._import_yesterday_complete_data()
+
+        mock_import.assert_called_once()
+
     async def test_first_import_with_no_data_is_not_retried_after_noon(self):
         """A definite no-data answer for yesterday ends the after-noon attempts."""
         coord = self._make_coordinator()
-        coord._first_update = True
+        coord._yesterday_pending = True
         coord.client.get_usage_data.return_value = {"objUsageGenerationResultSetTwo": []}
         coord.client.meter_number = "230057301"
 
