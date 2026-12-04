@@ -87,7 +87,7 @@ See [INSTALLATION.md](INSTALLATION.md) for complete setup instructions including
 - Import historical data for any date range with Home Assistant services
 - Stores usage in Home Assistant's long-term statistics
 - Optional 15-minute data through the manual import service (the Energy Dashboard still shows hourly totals; 15-minute data is for custom cards and automations)
-- Re-importing a date replaces the existing hours instead of duplicating them
+- Re-importing a date replaces the existing hours instead of duplicating them, and the later days' running totals move with it
 
 ## Data Availability
 

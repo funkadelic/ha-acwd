@@ -135,11 +135,14 @@ class TestHourlyEdgeCases:
 
         hourly_records = [{"Hourly": "12:00 AM", "UsageValue": 10.0}]
 
-        with patch_statistics(
-            mock_get_instance,
-            mock_async_add_external_statistics,
-            _get_last_stats,
-            pst_timezone,
+        with (
+            patch_statistics(
+                mock_get_instance,
+                mock_async_add_external_statistics,
+                _get_last_stats,
+                pst_timezone,
+            ),
+            patch("custom_components.acwd.statistics._later_rows_shift", AsyncMock(return_value=0.0)),
         ):
             await async_import_hourly_statistics(mock_hass, meter_number, hourly_records, date_dt)
 
@@ -233,6 +236,7 @@ class TestHourlyEdgeCases:
 
         with (
             patch("custom_components.acwd.statistics._get_baseline_sum", mock_baseline),
+            patch("custom_components.acwd.statistics._later_rows_shift", AsyncMock(return_value=0.0)),
             patch("custom_components.acwd.statistics.async_add_external_statistics", mock_add_stats),
             patch("custom_components.acwd.statistics.dt_util.get_default_time_zone", return_value=pst_timezone),
         ):
@@ -900,6 +904,7 @@ class TestDailyStatistics:
 
         with (
             patch("custom_components.acwd.statistics._get_baseline_sum", mock_baseline),
+            patch("custom_components.acwd.statistics._later_rows_shift", AsyncMock(return_value=0.0)),
             patch("custom_components.acwd.statistics.async_add_external_statistics", mock_add_stats),
             patch("custom_components.acwd.statistics.dt_util.get_default_time_zone", return_value=pst_timezone),
         ):
@@ -929,6 +934,7 @@ class TestDailyStatistics:
 
         with (
             patch("custom_components.acwd.statistics._get_baseline_sum", mock_baseline),
+            patch("custom_components.acwd.statistics._later_rows_shift", AsyncMock(return_value=0.0)),
             patch("custom_components.acwd.statistics.async_add_external_statistics", mock_add_stats),
             patch("custom_components.acwd.statistics.dt_util.get_default_time_zone", return_value=pst_timezone),
         ):
