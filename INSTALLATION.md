@@ -109,7 +109,7 @@ The integration imports hourly water usage into Home Assistant's long-term stati
 3. Between midnight and noon, it re-imports yesterday's data to pick up its final hours, which become available around 8 AM.
 4. The hourly data appears in the Energy Dashboard, broken down by hour.
 5. Usage is stored in Home Assistant's statistics database, separate from regular sensor states.
-6. Re-importing an hour replaces the old value instead of adding a duplicate. When a re-imported day's total changes, the days after it move by the same amount, so the running total has no jump.
+6. Re-importing an hour replaces the old value instead of adding a duplicate. When a re-imported day's total changes, the totals of the days after it move by the same amount, so the running total has no jump.
 7. Running usage totals carry over from one day to the next.
 
 ### ACWD Data Update Schedule
