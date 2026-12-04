@@ -5,6 +5,32 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.1](https://github.com/funkadelic/ha-acwd/compare/v1.3.0...v1.3.1) (2026-12-04)
+
+
+### What's new
+
+* Re-importing a day now moves the running totals of the days after it, so the Energy dashboard no longer shows a large negative or positive bar at the next midnight. You can fill in the gaps since December 1 in any order, even after the later days are already in.
+* If yesterday's import fails right after Home Assistant starts, the integration tries again on the next hourly update. Before, that day's last hours could stay missing.
+
+#### From 1.3.0
+
+_1.3.0 shipped a few hours earlier. If you're upgrading from 1.2.x, these notes apply too._
+
+As of December 1, 2026, ACWD's portal asks for a one-time verification code when you sign in, sent to your phone or email. This release is a first pass at handling it. Home Assistant starts a reauthentication flow and prompts you for the code, and the integration then tries to keep that sign-in active so you aren't asked again on every update. ACWD's own phone app also appears to sign you out after a while and ask for a new code, even with Face ID turned on, so for now expect to enter a code now and then (Home Assistant shows a card in Settings → Repairs when your sign-in expires). Quick follow-up releases may adjust how the integration keeps you signed in, with the goal of holding that session open indefinitely.
+
+If your Energy dashboard has water usage gaps since December 1, run the `acwd.import_hourly_data` action once for each missing day. The steps are in [Manual Data Import Services](https://github.com/funkadelic/ha-acwd/blob/main/INSTALLATION.md#manual-data-import-services).
+
+* Works with ACWD's new verification code sign-in. Enter the code ACWD sends by text or email when you add the integration, and again from Settings → Repairs when Home Assistant asks you to sign in again. Troubleshooting in INSTALLATION.md has the steps.
+* The integration keeps its ACWD session open between updates, so you only need a new code when that session ends, for example after Home Assistant has been off for a while.
+* If ACWD rejects the saved password, for example after you change it, Home Assistant now asks for the new one instead of retrying every hour.
+* Importing an older day no longer breaks the running total in the Energy dashboard.
+
+
+### Fixed
+
+* keep later running totals in step when a past day is re-imported ([#162](https://github.com/funkadelic/ha-acwd/issues/162)) ([01eb83a](https://github.com/funkadelic/ha-acwd/commit/01eb83adca4566832c35c623e7cd9021835594b3))
+
 ## [1.3.0](https://github.com/funkadelic/ha-acwd/compare/v1.2.0...v1.3.0) (2026-12-03)
 
 
