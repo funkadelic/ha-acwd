@@ -154,10 +154,12 @@ This step is optional. pre-commit.ci runs these hooks on every pull request and 
 
 ```text
 custom_components/acwd/
-├── __init__.py        # Integration setup, coordinator, services
+├── __init__.py        # Integration setup and services
 ├── acwd_api.py        # ACWD portal API client (web scraping)
 ├── config_flow.py     # Configuration UI flow
 ├── const.py           # Constants and unit conversions
+├── coordinator.py     # Update coordinator, session keepalive, imports
+├── entity.py          # Base entity shared by the sensors
 ├── helpers.py         # Shared utilities (parsing, timezone)
 ├── sensor.py          # Sensor entities (billing cycle data)
 ├── statistics.py      # Statistics import (hourly/daily data)
