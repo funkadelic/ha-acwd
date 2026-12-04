@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.1](https://github.com/funkadelic/ha-acwd/compare/v1.3.0...v1.3.1) (2026-12-04)
+
+
+### Fixed
+
+* keep later running totals in step when a past day is re-imported ([#162](https://github.com/funkadelic/ha-acwd/issues/162)) ([01eb83a](https://github.com/funkadelic/ha-acwd/commit/01eb83adca4566832c35c623e7cd9021835594b3))
+
 ## [1.3.0](https://github.com/funkadelic/ha-acwd/compare/v1.2.0...v1.3.0) (2026-12-03)
 
 
