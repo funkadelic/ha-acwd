@@ -95,7 +95,7 @@ async def test_reimporting_a_daily_range_shifts_the_days_after_it(recorder):
     hass = recorder
 
     async def _import(days, gallons):
-        records = [{"UsageDate": d.strftime("%B %-d, %Y"), "UsageValue": gallons} for d in days]
+        records = [{"UsageDate": f"{d:%B} {d.day}, {d.year}", "UsageValue": gallons} for d in days]
         await async_import_daily_statistics(hass, METER, records)
         await async_wait_recording_done(hass)
 

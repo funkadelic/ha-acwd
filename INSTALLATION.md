@@ -104,7 +104,7 @@ The integration imports hourly water usage into Home Assistant's long-term stati
 
 ### How It Works
 
-1. On first setup or after a restart, the integration imports yesterday's complete hourly data. If that attempt fails, it tries again on the next hourly update.
+1. On first setup or after a restart, the integration imports yesterday's complete hourly data. If the ACWD portal fails to answer, it tries again on the next hourly update, even after noon. If ACWD answers with no data for yesterday, it stops trying.
 2. Every hour, it checks for new data and imports whatever ACWD has released.
 3. Between midnight and noon, it re-imports yesterday's data to pick up its final hours, which become available around 8 AM.
 4. The hourly data appears in the Energy Dashboard, broken down by hour.
