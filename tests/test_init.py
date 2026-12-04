@@ -1973,3 +1973,49 @@ async def test_wait_for_saved_statistics_only_once_running(state, waits):
     with patch("custom_components.acwd.get_instance", return_value=recorder):
         await _async_wait_for_saved_statistics(hass)
     assert recorder.async_block_till_done.await_count == int(waits)
+
+
+def _service_call(hass, **data):
+    entry = _make_mock_entry()
+    coordinator = _make_mock_coordinator(entry)
+    hass.data[DOMAIN] = {entry.entry_id: coordinator}
+    coordinator.client.get_usage_data.return_value = {"objUsageGenerationResultSetTwo": [{"Hourly": "12:00 AM"}]}
+    coordinator.client.meter_number = "230057301"
+    return MagicMock(hass=hass, data=data)
+
+
+_PAST = datetime.date.today() - datetime.timedelta(days=2)
+
+
+@pytest.mark.parametrize(
+    ("handler", "importer", "data"),
+    [
+        (handle_import_hourly, "async_import_hourly_statistics", {"date": _PAST, "granularity": "hourly"}),
+        (handle_import_hourly, "async_import_quarter_hourly_statistics", {"date": _PAST, "granularity": "quarter_hourly"}),
+        (handle_import_daily, "async_import_daily_statistics", {"start_date": _PAST, "end_date": _PAST}),
+    ],
+)
+async def test_import_services_wait_for_saved_statistics_first(handler, importer, data):
+    """Each import service waits for earlier imports to save before it reads and writes totals."""
+    order = MagicMock()
+    call = _service_call(_make_mock_hass(), **data)
+    with (
+        patch("custom_components.acwd._async_wait_for_saved_statistics", order.wait),
+        patch(f"custom_components.acwd.{importer}", order.importer),
+    ):
+        order.wait.side_effect = AsyncMock()
+        order.importer.side_effect = AsyncMock()
+        await handler(call)
+    assert [c[0] for c in order.mock_calls] == ["wait", "importer"]
+
+
+async def test_import_service_does_not_import_when_the_wait_fails():
+    """If waiting for the recorder fails, nothing is imported and the service reports the error."""
+    call = _service_call(_make_mock_hass(), date=_PAST, granularity="hourly")
+    with (
+        patch("custom_components.acwd._async_wait_for_saved_statistics", AsyncMock(side_effect=RuntimeError("recorder gone"))),
+        patch("custom_components.acwd.async_import_hourly_statistics", new_callable=AsyncMock) as importer,
+        pytest.raises(HomeAssistantError, match="recorder gone"),
+    ):
+        await handle_import_hourly(call)
+    importer.assert_not_called()
