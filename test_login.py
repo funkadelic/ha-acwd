@@ -54,6 +54,7 @@ ACWDClient = _api_mod.ACWDClient
 MfaRequired = _api_mod.MfaRequired
 SessionExpired = _api_mod.SessionExpired
 InvalidCredentials = _api_mod.InvalidCredentials
+AccountMigrationRequired = _api_mod.AccountMigrationRequired
 MFA_CHANNEL_SMS = _const_mod.MFA_CHANNEL_SMS
 MFA_CHANNEL_EMAIL = _const_mod.MFA_CHANNEL_EMAIL
 DATE_FORMAT_SLASH_MDY = _const_mod.DATE_FORMAT_SLASH_MDY
@@ -142,6 +143,9 @@ def _login_client(username, password):
         ok = client.login()
     except InvalidCredentials:
         ok = False
+    except AccountMigrationRequired as err:
+        print(f"[FAIL] {err}")
+        return None
     except MfaRequired as challenge:
         print("The portal requires a verification code")
         try:

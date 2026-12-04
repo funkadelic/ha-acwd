@@ -12,7 +12,7 @@ from homeassistant.config_entries import SOURCE_USER
 from homeassistant.data_entry_flow import FlowResultType
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.acwd.acwd_api import ACWDClient, InvalidCredentials, MfaRequired, SessionExpired
+from custom_components.acwd.acwd_api import AccountMigrationRequired, ACWDClient, InvalidCredentials, MfaRequired, SessionExpired
 from custom_components.acwd.const import DOMAIN, MFA_CHANNEL_EMAIL, MFA_CHANNEL_SMS
 from tests.test_acwd_api import _validate_login_response
 from tests.test_acwd_api_mfa import CHALLENGE, EMAIL, PHONE, _code_login_get, _code_login_post
@@ -441,6 +441,27 @@ async def test_reauth_rejected_password_end_to_end(hass, mock_setup_entry):
         assert result["step_id"] == "channel"
 
     assert passwords == [USER_INPUT["password"], "newpass"]
+
+
+@pytest.mark.parametrize("on_verify", [False, True])
+async def test_reauth_migration_restarts_without_saving(hass, mock_setup_entry, on_verify):
+    """A migration answer at login or code verification restarts reauth with its own error and keeps the entry."""
+    entry = _reauth_entry(hass)
+    original = dict(entry.data)
+    if on_verify:
+        client = _fake_client(
+            login=MagicMock(side_effect=MfaRequired(PHONE, None)), verify_code=MagicMock(side_effect=AccountMigrationRequired())
+        )
+    else:
+        client = _fake_client(login=MagicMock(side_effect=AccountMigrationRequired()))
+    with patch(CLIENT_PATH, return_value=client):
+        result = await _submit(hass, await _start_reauth(hass, entry), {})
+        if on_verify:
+            result = await _submit(hass, result, {"code": "123456"})
+
+    assert result["step_id"] == "reauth_confirm"
+    assert result["errors"] == {"base": "account_migration"}
+    assert entry.data == original
 
 
 async def test_reauth_password_kept_until_verified(hass, mock_setup_entry):

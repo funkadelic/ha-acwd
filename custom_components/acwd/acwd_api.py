@@ -19,7 +19,8 @@ Exception handling patterns:
 - restore_session(), session_cookies, session_valid(): resume a session from whitelisted
   cookies; network errors propagate and no cookie value is logged.
 - send_code(), verify_code(): finish a challenged login on the client that raised MfaRequired.
-  verify_code() returns False only for a wrong code; SessionExpired means restart from login().
+  verify_code() returns False only for a wrong code; SessionExpired means restart from login();
+  AccountMigrationRequired propagates as it does from login().
 """
 
 import logging
@@ -90,7 +91,7 @@ class AccountMigrationRequired(Exception):
     """The portal will not log in until the account is migrated on its website."""
 
     def __init__(self):
-        super().__init__("ACWD needs this account migrated on its website before it can sign in")
+        super().__init__("ACWD says this account needs to be migrated on portal.acwd.org before Home Assistant can sign in")
 
 
 class SessionExpired(Exception):
@@ -255,7 +256,7 @@ class ACWDClient:
             return False
 
     def login(self):
-        """Log in to the ACWD portal; raises InvalidCredentials or MfaRequired, returns False on other failures."""
+        """Log in to the ACWD portal; raises InvalidCredentials, MfaRequired or AccountMigrationRequired; False otherwise."""
         # Cookies stay: hourly re-login over the same jar is the long-proven path.
         self.logged_in = False
         self.user_info = {}
@@ -565,6 +566,7 @@ class ACWDClient:
         """Submit the one-time code: True once logged in, False for a wrong code (retry on this instance).
 
         Raises SessionExpired when the step is locked, lapsed or unreadable; restart from login().
+        Raises AccountMigrationRequired when the portal wants the account migrated first.
         """
         if self._mfa_channel is None:
             raise RuntimeError("Call send_code() before verify_code().")

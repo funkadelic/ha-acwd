@@ -214,6 +214,8 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 return self._async_show_start("code_expired")
             if verified:
                 return await self._async_finish()
+            if error == "account_migration":
+                return self._async_show_start(error)
             errors["base"] = error
         masked = getattr(self._challenge, MFA_CHANNEL_MASKED_ATTR[self._channel])
         return self.async_show_form(

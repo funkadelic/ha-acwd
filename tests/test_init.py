@@ -1192,7 +1192,7 @@ class TestCoordinatorAsyncUpdateData:
         coord = self._make_coordinator()
         coord.client.login.side_effect = AccountMigrationRequired()
 
-        with pytest.raises(UpdateFailed, match="migrated on its website"):
+        with pytest.raises(UpdateFailed, match="needs to be migrated on portal.acwd.org"):
             await coord._async_update_data()
 
     async def test_persist_writes_changed_cookies(self):
@@ -1959,9 +1959,16 @@ class TestServiceSharedSession:
             await handle_import_daily(call_obj)
 
     @pytest.mark.parametrize("daily", [False, True])
-    async def test_service_rejected_password_raises_invalid_auth(self, daily):
-        """A rejected password in either service names the rejection, not a generic import error."""
-        from custom_components.acwd.acwd_api import InvalidCredentials
+    @pytest.mark.parametrize(
+        ("exc_name", "message"),
+        [
+            ("InvalidCredentials", r"^ACWD rejected the saved username or password$"),
+            ("AccountMigrationRequired", r"^ACWD says this account needs to be migrated"),
+        ],
+    )
+    async def test_service_login_refusal_names_the_cause(self, daily, exc_name, message):
+        """A rejected password or pending migration in either service names the cause, not a generic import error."""
+        from custom_components.acwd import acwd_api
 
         stub = _stub_with_real_client()
         call_obj = _hourly_call(stub)
@@ -1971,8 +1978,8 @@ class TestServiceSharedSession:
             handler = handle_import_daily
 
         with (
-            patch.object(stub.client, "login", side_effect=InvalidCredentials()),
-            pytest.raises(HomeAssistantError, match=r"^ACWD rejected the saved username or password$"),
+            patch.object(stub.client, "login", side_effect=getattr(acwd_api, exc_name)()),
+            pytest.raises(HomeAssistantError, match=message),
         ):
             await handler(call_obj)
 

@@ -22,7 +22,7 @@ from homeassistant.helpers.typing import ConfigType
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
-from .acwd_api import ACWDClient, InvalidCredentials, MfaRequired
+from .acwd_api import AccountMigrationRequired, ACWDClient, InvalidCredentials, MfaRequired
 from .const import CONF_RATE_PER_UNIT, CONF_SESSION_COOKIES, DATE_FORMAT_SLASH_MDY, DEFAULT_RATE_PER_UNIT, DOMAIN
 from .helpers import local_midnight
 from .statistics import (
@@ -199,6 +199,8 @@ async def handle_import_hourly(call: ServiceCall) -> None:
         raise HomeAssistantError(ERROR_MFA_REQUIRED) from err
     except InvalidCredentials as err:
         raise HomeAssistantError(ERROR_INVALID_AUTH) from err
+    except AccountMigrationRequired as err:
+        raise HomeAssistantError(str(err)) from err
     except (requests.Timeout, requests.ConnectionError) as err:
         raise HomeAssistantError(f"Network error communicating with ACWD portal: {err}") from err
     except ServiceValidationError, HomeAssistantError:
@@ -244,6 +246,8 @@ async def handle_import_daily(call: ServiceCall) -> None:
         raise HomeAssistantError(ERROR_MFA_REQUIRED) from err
     except InvalidCredentials as err:
         raise HomeAssistantError(ERROR_INVALID_AUTH) from err
+    except AccountMigrationRequired as err:
+        raise HomeAssistantError(str(err)) from err
     except (requests.Timeout, requests.ConnectionError) as err:
         raise HomeAssistantError(f"Network error communicating with ACWD portal: {err}") from err
     except ServiceValidationError, HomeAssistantError:
