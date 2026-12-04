@@ -28,6 +28,10 @@ _LOGGER = logging.getLogger(__name__)
 # Searched first; an empty window falls back to all history, so a long gap keeps its baseline
 BASELINE_LOOKBACK = timedelta(days=30)
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+# Long-term statistics rows are hourly; the first row after an imported one starts at least this much later
+ROW_PERIOD = timedelta(hours=1)
+# Sum changes smaller than this are float noise, not a re-import that changed the day
+SUM_TOLERANCE = 1e-6
 
 
 def _ensure_datetime(value: float | datetime | None) -> datetime | None:
@@ -111,6 +115,34 @@ async def _get_baseline_sum(
         if result is not None:
             return result
     return 0.0
+
+
+async def _continued_later_rows(
+    hass: HomeAssistant, statistic_id: str, last_start: datetime, new_sum: float
+) -> list[StatisticData]:
+    """Return the stored rows after last_start with their sums moved to continue from new_sum.
+
+    Read before the import is queued, from one snapshot. The sums are absolute, so importing the same day again
+    before the recorder commits writes the same values instead of moving the rows twice.
+    """
+    stored = await get_instance(hass).async_add_executor_job(
+        statistics_during_period, hass, last_start, None, {statistic_id}, "hour", None, {"sum", "state"}
+    )
+    rows = stored.get(statistic_id, [])
+    if not rows:
+        return []
+    if _ensure_datetime(rows[0]["start"]) == last_start:
+        old_sum, rows = rows[0].get("sum") or 0, rows[1:]
+    else:
+        old_sum = await _get_baseline_sum(hass, statistic_id, last_start + ROW_PERIOD)
+    shift = new_sum - old_sum
+    if not rows or abs(shift) < SUM_TOLERANCE:
+        return []
+    _LOGGER.info("Moving %d later rows of %s by %s to follow the re-imported rows", len(rows), statistic_id, shift)
+    return [
+        StatisticData(start=_ensure_datetime(row["start"]), sum=(row.get("sum") or 0) + shift, state=row.get("state"))
+        for row in rows
+    ]
 
 
 async def async_import_hourly_statistics(
@@ -204,7 +236,9 @@ async def async_import_hourly_statistics(
     if not statistics:
         return None
 
-    async_add_external_statistics(hass, metadata, statistics)
+    last_start = statistics[-1]["start"]
+    later = await _continued_later_rows(hass, statistic_id, last_start, cumulative_sum)
+    async_add_external_statistics(hass, metadata, statistics + later)
     _LOGGER.info("Imported %d hourly statistics for %s", len(statistics), date.date())
 
     cost_sum = None
@@ -215,8 +249,9 @@ async def async_import_hourly_statistics(
         else:
             cost_baseline = await _get_baseline_sum(hass, cost_meta["statistic_id"], target_date_start)
         costs = build_cost_statistics(statistics, cost_baseline, rate_per_unit)
-        async_add_external_statistics(hass, cost_meta, costs)
         cost_sum = costs[-1]["sum"]
+        later_costs = await _continued_later_rows(hass, cost_meta["statistic_id"], last_start, cost_sum)
+        async_add_external_statistics(hass, cost_meta, costs + later_costs)
 
     return cumulative_sum, cost_sum
 
@@ -376,5 +411,6 @@ async def async_import_daily_statistics(
 
     # Import the statistics
     if statistics:
-        async_add_external_statistics(hass, metadata, statistics)
+        later = await _continued_later_rows(hass, statistic_id, statistics[-1]["start"], cumulative_sum)
+        async_add_external_statistics(hass, metadata, statistics + later)
         _LOGGER.info("Imported %d daily statistics", len(statistics))

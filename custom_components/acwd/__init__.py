@@ -11,9 +11,10 @@ from datetime import timedelta
 
 import requests
 import voluptuous as vol
+from homeassistant.components.recorder import get_instance
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME, Platform
-from homeassistant.core import HomeAssistant, ServiceCall, callback
+from homeassistant.core import CoreState, HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.event import async_call_later
@@ -125,17 +126,30 @@ async def _async_client_job(hass: HomeAssistant, func, *args):
         raise
 
 
+async def _async_wait_for_saved_statistics(hass: HomeAssistant) -> None:
+    """Let imports already queued finish saving, so this import reads the rows they wrote.
+
+    Before Home Assistant has started the recorder does not save anything yet, so waiting then would hang.
+    """
+    if hass.state is CoreState.running:
+        await get_instance(hass).async_block_till_done()
+
+
 class _NoUsageData(HomeAssistantError):
     """A usage fetch came back with nothing to import; the message says what was missing."""
+
+
+class _NoPortalAnswer(_NoUsageData):
+    """The portal returned no usable response (an error page, bad JSON, no meter), so the fetch is worth retrying."""
 
 
 async def _async_fetch_records(hass: HomeAssistant, client: ACWDClient, what, *args) -> tuple[str, list]:
     """Fetch client.get_usage_data(*args) and return (meter_number, records), or raise _NoUsageData."""
     data = await _async_client_job(hass, client.get_usage_data, *args)
     if not data:
-        raise _NoUsageData(f"No data returned for {what}")
+        raise _NoPortalAnswer(f"No data returned for {what}")
     if not client.meter_number:
-        raise _NoUsageData("Meter number not available")
+        raise _NoPortalAnswer("Meter number not available")
     records = data.get("objUsageGenerationResultSetTwo", [])
     if not records:
         raise _NoUsageData(f"No usage records available for {what}")
@@ -171,6 +185,7 @@ async def handle_import_hourly(call: ServiceCall) -> None:
 
             # Import into statistics
             date_dt = local_midnight(date)  # timezone-aware to prevent UTC baseline bugs
+            await _async_wait_for_saved_statistics(hass)
             if granularity == "quarter_hourly":
                 await async_import_quarter_hourly_statistics(hass, meter_number, hourly_records, date_dt)
             else:
@@ -218,6 +233,7 @@ async def handle_import_daily(call: ServiceCall) -> None:
             )
 
             # Import into statistics
+            await _async_wait_for_saved_statistics(hass)
             await async_import_daily_statistics(hass, meter_number, daily_records)
 
             _LOGGER.info("Successfully imported daily data from %s to %s", start_date, end_date)
@@ -278,7 +294,7 @@ class ACWDDataUpdateCoordinator(DataUpdateCoordinator):
         self.client = client
         self.entry = entry
         self._last_hourly_import_date = None
-        self._first_update = True
+        self._yesterday_done = None  # the last date whose import got an answer
         self.client_lock = asyncio.Lock()
         self._cancel_keepalive = None
         self._keepalive_retrying = False
@@ -443,19 +459,17 @@ class ACWDDataUpdateCoordinator(DataUpdateCoordinator):
         This catches yesterday's final hours (typically 9 PM - 11 PM) that only
         become available after midnight due to ACWD's 3-4 hour reporting delay.
 
-        Only runs between midnight and noon to avoid unnecessary API calls, plus the
-        first update after setup so a new install gets yesterday's data.
+        Runs every update between midnight and noon. After noon it runs only until yesterday's import gets an
+        answer, so a new install, a restart or a morning of portal failures still gets yesterday's data.
 
         Returns yesterday's final (usage, cost) sums, or None if nothing was imported.
         """
         current_hour = dt_util.now().hour
-
-        # The first update always imports yesterday so today's import continues from yesterday's final sums
-        if current_hour >= MORNING_IMPORT_END_HOUR and not self._first_update:
-            return
-        self._first_update = False
-
         yesterday = (dt_util.now() - timedelta(days=1)).date()
+
+        # A failed attempt leaves yesterday pending, so the next update tries again even after noon
+        if current_hour >= MORNING_IMPORT_END_HOUR and self._yesterday_done == yesterday:
+            return
 
         try:
             _LOGGER.debug("Early morning check: Importing complete data for %s", yesterday)
@@ -469,6 +483,9 @@ class ACWDDataUpdateCoordinator(DataUpdateCoordinator):
                 )
             except _NoUsageData as err:
                 _LOGGER.debug("Skipping hourly import: %s", err)
+                # Only an answer with no records ends the retries; a failed fetch is tried again next update
+                if not isinstance(err, _NoPortalAnswer):
+                    self._yesterday_done = yesterday
                 return
 
             # Import into statistics (duplicates are automatically handled)
@@ -476,6 +493,7 @@ class ACWDDataUpdateCoordinator(DataUpdateCoordinator):
             sums = await async_import_hourly_statistics(
                 self.hass, meter_number, hourly_records, date_dt, _rate_per_unit(self.entry)
             )
+            self._yesterday_done = yesterday
 
             _LOGGER.info(
                 "Early morning import: Updated %s hourly records for %s",
