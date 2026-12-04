@@ -376,7 +376,7 @@ def _reauth_entry(hass):
     return entry
 
 
-async def test_reauth_rejected_password_asks_for_new_password(hass):
+async def test_reauth_rejected_password_asks_for_new_password(hass, mock_setup_entry):
     """A rejected stored password is replaced on its own step and kept once the code is verified."""
     entry = _reauth_entry(hass)
     clients = [
