@@ -10,7 +10,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 import requests
 
-from custom_components.acwd.acwd_api import ACWDClient, InvalidCredentials
+from custom_components.acwd.acwd_api import AccountMigrationRequired, ACWDClient, InvalidCredentials
 from tests.helpers import make_client as _make_client
 from tests.helpers import make_logged_in_client as _make_logged_in_client
 
@@ -139,8 +139,8 @@ class TestLoginPaths:
 
         assert result is False
 
-    def test_login_returns_false_for_migrated_user(self):
-        """login() returns False when validateLogin response is 'Migrated User Found'."""
+    def test_login_raises_for_migrated_user(self):
+        """login() raises AccountMigrationRequired when validateLogin response is 'Migrated User Found'."""
         client = _make_client()
 
         # GET returns login page with CSRF token
@@ -159,10 +159,9 @@ class TestLoginPaths:
                 "post",
                 side_effect=_make_post_dispatcher(update_resp, validate_resp),
             ),
+            pytest.raises(AccountMigrationRequired),
         ):
-            result = client.login()
-
-        assert result is False
+            client.login()
 
     def test_login_raises_for_dt_response_wrong_password(self):
         """login() raises InvalidCredentials for the portal's wrong-password dtResponse."""

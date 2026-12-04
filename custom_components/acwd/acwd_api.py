@@ -8,7 +8,8 @@ Exception handling patterns:
   IndexError); raises on network errors (Timeout, ConnectionError) and HTTP errors
   (HTTPError via raise_for_status). Network/HTTP exceptions propagate for
   infrastructure-level failure handling.
-  login() raises MfaRequired when the portal answers with the one-time-code challenge.
+  login() raises MfaRequired when the portal answers with the one-time-code challenge,
+  and AccountMigrationRequired when the account must be migrated on the ACWD website.
 - get_usage_data(): returns None on parse or data failures; raises RuntimeError if
   called before login(); raises on network errors from LoadWaterUsage. Callers check
   None for graceful degradation.
@@ -83,6 +84,13 @@ class InvalidCredentials(Exception):
 
     def __init__(self):
         super().__init__("ACWD rejected the username or password")
+
+
+class AccountMigrationRequired(Exception):
+    """The portal will not log in until the account is migrated on its website."""
+
+    def __init__(self):
+        super().__init__("ACWD needs this account migrated on its website before it can sign in")
 
 
 class SessionExpired(Exception):
@@ -174,7 +182,8 @@ class ACWDClient:
         Calls validate_response.json(); non-ValueError exceptions (e.g.
         RuntimeError) propagate to the caller. On success, stores user_info
         and calls _navigate_to_dashboard; returns True. Raises InvalidCredentials
-        when the portal rejects the login and MfaRequired when it wants a code.
+        when the portal rejects the login, MfaRequired when it wants a code and
+        AccountMigrationRequired when the account must be migrated first.
         Returns False for any other failure.
 
         Args:
@@ -194,7 +203,7 @@ class ACWDClient:
 
             if result.get(KEY_D) == "Migrated User Found":
                 _LOGGER.error("Account requires migration")
-                return False
+                raise AccountMigrationRequired
 
             # Parse the inner JSON (it's a JSON string inside 'd')
             login_data = parse_api_response(result, endpoint="validateLogin")

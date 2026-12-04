@@ -1185,6 +1185,16 @@ class TestCoordinatorAsyncUpdateData:
         with pytest.raises(ConfigEntryAuthFailed, match="rejected the saved username or password"):
             await coord._async_update_data()
 
+    async def test_migration_required_is_a_failed_update(self):
+        """An account awaiting migration logs a failed update instead of starting reauth."""
+        from custom_components.acwd.acwd_api import AccountMigrationRequired
+
+        coord = self._make_coordinator()
+        coord.client.login.side_effect = AccountMigrationRequired()
+
+        with pytest.raises(UpdateFailed, match="migrated on its website"):
+            await coord._async_update_data()
+
     async def test_persist_writes_changed_cookies(self):
         """Changed cookies are written to the entry alongside the existing data."""
         coord = self._ready(self._make_coordinator())

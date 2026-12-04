@@ -12,7 +12,7 @@ import pytest
 import requests
 from bs4 import BeautifulSoup
 
-from custom_components.acwd.acwd_api import USER_AGENT, ACWDClient, InvalidCredentials
+from custom_components.acwd.acwd_api import USER_AGENT, AccountMigrationRequired, ACWDClient, InvalidCredentials
 from custom_components.acwd.const import HTTP_TIMEOUT
 from tests.helpers import make_client as _make_client
 from tests.helpers import make_logged_in_client as _make_logged_in_client
@@ -125,10 +125,11 @@ class TestParseValidateResponseDirect:
         resp.json.return_value = [1, 2, 3]
         assert client._parse_validate_response(resp) is False
 
-    def test_migrated_user_returns_false(self):
+    def test_migrated_user_raises(self):
         client = _make_client()
         resp = self._resp("Migrated User Found")
-        assert client._parse_validate_response(resp) is False
+        with pytest.raises(AccountMigrationRequired):
+            client._parse_validate_response(resp)
 
     def test_dt_response_wrong_password_raises(self):
         client = _make_client()

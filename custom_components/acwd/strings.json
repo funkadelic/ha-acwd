@@ -37,6 +37,7 @@
     },
     "error": {
       "cannot_connect": "Failed to connect to ACWD portal",
+      "account_migration": "ACWD needs this account migrated on its website before Home Assistant can sign in. Sign in at acwd.org, complete the migration, then try again",
       "invalid_auth": "Invalid username or password",
       "unknown": "Unexpected error occurred",
       "invalid_code": "That code was not accepted. Check it and try again",

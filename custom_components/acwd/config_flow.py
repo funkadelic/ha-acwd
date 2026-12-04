@@ -15,7 +15,7 @@ from homeassistant.core import callback
 from homeassistant.data_entry_flow import FlowResult
 from homeassistant.helpers.selector import SelectSelector, SelectSelectorConfig, SelectSelectorMode
 
-from .acwd_api import ACWDClient, InvalidCredentials, MfaRequired, SessionExpired
+from .acwd_api import AccountMigrationRequired, ACWDClient, InvalidCredentials, MfaRequired, SessionExpired
 from .const import (
     CONF_CHANNEL,
     CONF_RATE_PER_UNIT,
@@ -76,6 +76,8 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             return await self.hass.async_add_executor_job(func, *args), None
         except MfaRequired, SessionExpired, InvalidCredentials:
             raise
+        except AccountMigrationRequired:
+            return None, "account_migration"
         except requests.RequestException as err:
             _LOGGER.warning("Connection error reaching the ACWD portal: %s", err)
             return None, "cannot_connect"
