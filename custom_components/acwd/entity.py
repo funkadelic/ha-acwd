@@ -22,8 +22,7 @@ class ACWDEntity(CoordinatorEntity[ACWDDataUpdateCoordinator]):
         self._config_entry = config_entry
         self._attr_has_entity_name = True
 
-        # The config entry's unique_id is the account number. client.user_info is cleared on logout,
-        # which runs before the sensors are created.
+        # The config entry's unique_id is the account number.
         account_number = config_entry.unique_id
         self._account_id = account_number or UNKNOWN_ACCOUNT_ID
 

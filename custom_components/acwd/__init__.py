@@ -82,21 +82,21 @@ def _loaded_coordinators(hass: HomeAssistant) -> dict[str, ACWDDataUpdateCoordin
     return {entry.entry_id: entry.runtime_data for entry in hass.config_entries.async_loaded_entries(DOMAIN)}
 
 
-def _get_coordinator(domain_data: dict, entry_id: str | None):
-    """Look up a coordinator from domain_data, with optional entry_id disambiguation."""
-    if not domain_data:
+def _get_coordinator(coordinators: dict, entry_id: str | None):
+    """Pick the coordinator for entry_id, or the only loaded one when entry_id is omitted."""
+    if not coordinators:
         raise HomeAssistantError("ACWD integration has no active configuration entries")
 
     if entry_id is not None:
-        if entry_id not in domain_data:
-            available = ", ".join(domain_data.keys())
+        if entry_id not in coordinators:
+            available = ", ".join(coordinators.keys())
             raise ServiceValidationError(f"Unknown entry_id '{entry_id}'. Available entries: {available}")
-        return domain_data[entry_id]
+        return coordinators[entry_id]
 
-    if len(domain_data) == 1:
-        return next(iter(domain_data.values()))
+    if len(coordinators) == 1:
+        return next(iter(coordinators.values()))
 
-    available = ", ".join(domain_data.keys())
+    available = ", ".join(coordinators.keys())
     raise ServiceValidationError(f"Multiple ACWD entries configured. Specify entry_id. Available: {available}")
 
 
@@ -123,9 +123,9 @@ async def handle_import_hourly(call: ServiceCall) -> None:
             "Date cannot be in the future. ACWD data has a reporting delay. Use a date at least 1 day in the past."
         )
 
-    domain_data = _loaded_coordinators(hass)
+    coordinators = _loaded_coordinators(hass)
     entry_id = call.data.get("entry_id")
-    coordinator = _get_coordinator(domain_data, entry_id)
+    coordinator = _get_coordinator(coordinators, entry_id)
 
     try:
         async with coordinator.async_session() as client:
@@ -173,9 +173,9 @@ async def handle_import_daily(call: ServiceCall) -> None:
             f"Invalid date range: start date ({start_date}) must be before or equal to end date ({end_date})"
         )
 
-    domain_data = _loaded_coordinators(hass)
+    coordinators = _loaded_coordinators(hass)
     entry_id = call.data.get("entry_id")
-    coordinator = _get_coordinator(domain_data, entry_id)
+    coordinator = _get_coordinator(coordinators, entry_id)
 
     try:
         async with coordinator.async_session() as client:
