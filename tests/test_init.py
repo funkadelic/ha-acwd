@@ -1192,7 +1192,7 @@ class TestCoordinatorAsyncUpdateData:
         coord = self._make_coordinator()
         coord.client.login.side_effect = AccountMigrationRequired()
 
-        with pytest.raises(UpdateFailed, match="needs to be migrated on portal.acwd.org"):
+        with pytest.raises(UpdateFailed, match=r"needs to be migrated on portal\.acwd\.org"):
             await coord._async_update_data()
 
     async def test_persist_writes_changed_cookies(self):
