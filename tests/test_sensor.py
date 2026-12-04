@@ -323,6 +323,7 @@ class TestAsyncSetupEntry:
         mock_add_entities.assert_called_once()
         entities = mock_add_entities.call_args[0][0]
         assert len(entities) == 5
+        assert all(entity.coordinator is mock_coordinator for entity in entities)
         assert isinstance(entities[0], ACWDCurrentUsageSensor)
         assert isinstance(entities[1], ACWDCurrentCycleSensor)
         assert isinstance(entities[2], ACWDLastBillingCycleSensor)
