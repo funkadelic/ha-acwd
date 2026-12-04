@@ -135,6 +135,9 @@ def login_client(username, password):
     except _api_mod.requests.RequestException as err:
         print(f"[FAIL] Network error during login: {type(err).__name__}")
         return None
+    except AccountMigrationRequired as err:  # from login() or verify_code()
+        print(f"[FAIL] {err}")
+        return None
 
 
 def _login_client(username, password):
@@ -143,9 +146,6 @@ def _login_client(username, password):
         ok = client.login()
     except InvalidCredentials:
         ok = False
-    except AccountMigrationRequired as err:
-        print(f"[FAIL] {err}")
-        return None
     except MfaRequired as challenge:
         print("The portal requires a verification code")
         try:
