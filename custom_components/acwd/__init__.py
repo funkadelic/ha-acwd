@@ -11,9 +11,10 @@ from datetime import timedelta
 
 import requests
 import voluptuous as vol
+from homeassistant.components.recorder import get_instance
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME, Platform
-from homeassistant.core import HomeAssistant, ServiceCall, callback
+from homeassistant.core import CoreState, HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.event import async_call_later
@@ -125,6 +126,15 @@ async def _async_client_job(hass: HomeAssistant, func, *args):
         raise
 
 
+async def _async_wait_for_saved_statistics(hass: HomeAssistant) -> None:
+    """Let imports already queued finish saving, so this import reads the rows they wrote.
+
+    Before Home Assistant has started the recorder does not save anything yet, so waiting then would hang.
+    """
+    if hass.state is CoreState.running:
+        await get_instance(hass).async_block_till_done()
+
+
 class _NoUsageData(HomeAssistantError):
     """A usage fetch came back with nothing to import; the message says what was missing."""
 
@@ -175,6 +185,7 @@ async def handle_import_hourly(call: ServiceCall) -> None:
 
             # Import into statistics
             date_dt = local_midnight(date)  # timezone-aware to prevent UTC baseline bugs
+            await _async_wait_for_saved_statistics(hass)
             if granularity == "quarter_hourly":
                 await async_import_quarter_hourly_statistics(hass, meter_number, hourly_records, date_dt)
             else:
@@ -222,6 +233,7 @@ async def handle_import_daily(call: ServiceCall) -> None:
             )
 
             # Import into statistics
+            await _async_wait_for_saved_statistics(hass)
             await async_import_daily_statistics(hass, meter_number, daily_records)
 
             _LOGGER.info("Successfully imported daily data from %s to %s", start_date, end_date)

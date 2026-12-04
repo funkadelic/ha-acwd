@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock, MagicMock, Mock, call, patch
 import pytest
 import requests
 from homeassistant.config_entries import ConfigEntryState, current_entry
+from homeassistant.core import CoreState
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady, HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.update_coordinator import UpdateFailed
 from homeassistant.util import dt as dt_util
@@ -22,6 +23,7 @@ from custom_components.acwd import (
     PLATFORMS,
     SERVICE_IMPORT_DAILY,
     SERVICE_IMPORT_HOURLY,
+    _async_wait_for_saved_statistics,
     _get_coordinator,
     async_setup,
     async_setup_entry,
@@ -1961,3 +1963,13 @@ class TestServiceSharedSession:
             await asyncio.gather(first, second)
 
         assert len(fetches) == 4
+
+
+@pytest.mark.parametrize(("state", "waits"), [(CoreState.running, True), (CoreState.starting, False)])
+async def test_wait_for_saved_statistics_only_once_running(state, waits):
+    """Services wait for queued imports to save, except before startup, when the recorder saves nothing yet."""
+    hass = MagicMock(state=state)
+    recorder = MagicMock(async_block_till_done=AsyncMock())
+    with patch("custom_components.acwd.get_instance", return_value=recorder):
+        await _async_wait_for_saved_statistics(hass)
+    assert recorder.async_block_till_done.await_count == int(waits)

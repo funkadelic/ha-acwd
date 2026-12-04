@@ -11,6 +11,7 @@ from homeassistant.components.recorder.tasks import RecorderTask
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.components.recorder.common import async_wait_recording_done
 
+from custom_components.acwd import _async_wait_for_saved_statistics
 from custom_components.acwd.statistics import async_import_daily_statistics, async_import_hourly_statistics
 
 METER = "123456"
@@ -149,3 +150,22 @@ async def test_update_imports_yesterday_then_today_in_one_go(recorder):
     assert sums[23] == pytest.approx(48)
     assert sums[24] == pytest.approx(49)
     assert sums[-1] == pytest.approx(72)
+
+
+async def test_services_wait_so_a_later_correction_is_not_overwritten(recorder):
+    """Correcting Dec 2, then Dec 1, while the recorder lags keeps Dec 2's new usage, as the services wait in between."""
+    hass = recorder
+    await _import_hours(hass, date(2025, 12, 1), 1.0)
+    await _import_hours(hass, date(2025, 12, 2), 1.0)
+
+    release = threading.Event()
+    get_instance(hass).queue_task(_HoldRecorder(release))
+    await _import_hours(hass, date(2025, 12, 2), 3.0, wait=False)
+    waiting = hass.async_create_task(_async_wait_for_saved_statistics(hass))
+    release.set()
+    await waiting
+    await _import_hours(hass, date(2025, 12, 1), 2.0)
+
+    sums = await _sums(hass, USAGE_ID)
+    assert sums[24] == pytest.approx(51)
+    assert sums[-1] == pytest.approx(120)
