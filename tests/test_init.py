@@ -25,6 +25,7 @@ from custom_components.acwd import (
     SERVICE_IMPORT_HOURLY,
     _async_wait_for_saved_statistics,
     _get_coordinator,
+    _loaded_coordinators,
     async_setup,
     async_setup_entry,
     async_unload_entry,
@@ -146,7 +147,7 @@ class TestServiceUnregistration:
     """Unloading never removes services, so they survive an integration reload."""
 
     async def test_last_entry_keeps_services(self):
-        """Unloading the last entry drops its coordinator but leaves both services registered."""
+        """Unloading the last entry logs out but leaves both services registered."""
         hass = _make_mock_hass()
         entry = _make_mock_entry("entry_a")
         coordinator = _make_mock_coordinator(entry)
@@ -175,7 +176,7 @@ class TestServiceUnregistration:
         coordinator.client.logout.assert_called_once()
 
     async def test_unload_logout_failure_is_silenced(self):
-        """A failing logout on unload is swallowed and the coordinator is still dropped."""
+        """A failing logout on unload is swallowed and the unload still succeeds."""
         hass = _make_mock_hass()
         entry = _make_mock_entry("entry_a")
         coordinator = _make_mock_coordinator(entry)
@@ -185,7 +186,7 @@ class TestServiceUnregistration:
         assert await async_unload_entry(hass, entry) is True
 
     async def test_unload_failure_skips_cleanup(self):
-        """When platform unload fails, data and services are left untouched."""
+        """When platform unload fails, the session stays open and services stay registered."""
         hass = _make_mock_hass()
         entry = _make_mock_entry("entry_a")
         coordinator = _make_mock_coordinator(entry)
@@ -2061,3 +2062,16 @@ async def test_import_service_does_not_import_when_the_wait_fails(handler, impor
     ):
         await handler(call)
     mock_importer.assert_not_called()
+
+
+async def test_loaded_coordinators_skips_entries_not_loaded(hass):
+    """Services see only this domain's loaded entries; one still retrying setup has no coordinator yet."""
+    loaded = MockConfigEntry(domain=DOMAIN, entry_id="loaded", state=ConfigEntryState.LOADED)
+    loaded.runtime_data = coordinator = MagicMock()
+    retrying = MockConfigEntry(domain=DOMAIN, entry_id="retrying", state=ConfigEntryState.SETUP_RETRY)
+    other = MockConfigEntry(domain="other", entry_id="other", state=ConfigEntryState.LOADED)
+    other.runtime_data = MagicMock()
+    for entry in (loaded, retrying, other):
+        entry.add_to_hass(hass)
+
+    assert _loaded_coordinators(hass) == {"loaded": coordinator}
