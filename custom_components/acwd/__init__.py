@@ -82,8 +82,9 @@ def _loaded_coordinators(hass: HomeAssistant) -> dict[str, ACWDDataUpdateCoordin
     return {entry.entry_id: entry.runtime_data for entry in hass.config_entries.async_loaded_entries(DOMAIN)}
 
 
-def _get_coordinator(coordinators: dict, entry_id: str | None):
-    """Pick the coordinator for entry_id, or the only loaded one when entry_id is omitted."""
+def _get_coordinator(hass: HomeAssistant, entry_id: str | None):
+    """Pick the coordinator for entry_id, or the only one when entry_id is omitted and one account is set up."""
+    coordinators = _loaded_coordinators(hass)
     if not coordinators:
         raise HomeAssistantError("ACWD integration has no active configuration entries")
 
@@ -93,10 +94,12 @@ def _get_coordinator(coordinators: dict, entry_id: str | None):
             raise ServiceValidationError(f"Unknown entry_id '{entry_id}'. Available entries: {available}")
         return coordinators[entry_id]
 
-    if len(coordinators) == 1:
-        return next(iter(coordinators.values()))
+    # Count every enabled entry, so one that is reloading or awaiting reauth never lets the call pick another account.
+    configured = [entry.entry_id for entry in hass.config_entries.async_entries(DOMAIN) if not entry.disabled_by]
+    if len(configured) == 1 and configured[0] in coordinators:
+        return coordinators[configured[0]]
 
-    available = ", ".join(coordinators.keys())
+    available = ", ".join(configured)
     raise ServiceValidationError(f"Multiple ACWD entries configured. Specify entry_id. Available: {available}")
 
 
@@ -123,9 +126,7 @@ async def handle_import_hourly(call: ServiceCall) -> None:
             "Date cannot be in the future. ACWD data has a reporting delay. Use a date at least 1 day in the past."
         )
 
-    coordinators = _loaded_coordinators(hass)
-    entry_id = call.data.get("entry_id")
-    coordinator = _get_coordinator(coordinators, entry_id)
+    coordinator = _get_coordinator(hass, call.data.get("entry_id"))
 
     try:
         async with coordinator.async_session() as client:
@@ -173,9 +174,7 @@ async def handle_import_daily(call: ServiceCall) -> None:
             f"Invalid date range: start date ({start_date}) must be before or equal to end date ({end_date})"
         )
 
-    coordinators = _loaded_coordinators(hass)
-    entry_id = call.data.get("entry_id")
-    coordinator = _get_coordinator(coordinators, entry_id)
+    coordinator = _get_coordinator(hass, call.data.get("entry_id"))
 
     try:
         async with coordinator.async_session() as client:
