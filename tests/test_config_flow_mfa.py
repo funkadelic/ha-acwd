@@ -29,10 +29,12 @@ def _flow_env(enable_custom_integrations, hass):
 
 
 @pytest.fixture(autouse=True)
-def mock_setup_entry():
+async def mock_setup_entry(hass):
     """Stop created entries from setting the integration up."""
     with patch("custom_components.acwd.async_setup_entry", return_value=True) as mock:
         yield mock
+        # Drain reloads a reauth scheduled, so they never run unpatched during hass teardown.
+        await hass.async_block_till_done()
 
 
 def _fake_client(**overrides):
