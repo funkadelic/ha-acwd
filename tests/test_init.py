@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock, MagicMock, Mock, call, patch
 
 import pytest
 import requests
-from homeassistant.config_entries import ConfigEntryState, current_entry
+from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState, current_entry
 from homeassistant.core import CoreState
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady, HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.update_coordinator import UpdateFailed
@@ -445,49 +445,49 @@ class TestServiceValidation:
 # ---------------------------------------------------------------------------
 
 
+def _add_entry(hass, entry_id, state=ConfigEntryState.LOADED, disabled_by=None):
+    """Add an ACWD entry; a loaded one gets a coordinator as its runtime data."""
+    entry = MockConfigEntry(domain=DOMAIN, entry_id=entry_id, state=state, disabled_by=disabled_by)
+    if state is ConfigEntryState.LOADED:
+        entry.runtime_data = MagicMock()
+    entry.add_to_hass(hass)
+    return entry
+
+
 class TestGetCoordinator:
     """Tests for _get_coordinator entry_id lookup and multi-entry disambiguation."""
 
-    def test_entry_id_found(self):
-        """Returns coordinator when entry_id matches a known entry."""
-        entry = _make_mock_entry("entry_a")
-        coordinator = _make_mock_coordinator(entry)
-        domain_data = {"entry_a": coordinator}
+    async def test_entry_id_found(self, hass):
+        """Returns coordinator when entry_id matches a loaded entry, even with others set up."""
+        entry = _add_entry(hass, "entry_a")
+        _add_entry(hass, "entry_b", state=ConfigEntryState.SETUP_RETRY)
+        assert _get_coordinator(hass, "entry_a") is entry.runtime_data
 
-        result = _get_coordinator(domain_data, "entry_a")
-        assert result is coordinator
-
-    def test_entry_id_not_found(self):
-        """Raises ServiceValidationError when entry_id doesn't match any entry."""
-
-        entry = _make_mock_entry("entry_a")
-        coordinator = _make_mock_coordinator(entry)
-        domain_data = {"entry_a": coordinator}
-
+    async def test_entry_id_not_found(self, hass):
+        """Raises ServiceValidationError when entry_id doesn't match a loaded entry."""
+        _add_entry(hass, "entry_a")
         with pytest.raises(ServiceValidationError, match="Unknown entry_id"):
-            _get_coordinator(domain_data, "nonexistent")
+            _get_coordinator(hass, "nonexistent")
 
-    def test_single_entry_no_entry_id(self):
-        """Returns the only coordinator when no entry_id given and one entry exists."""
-        entry = _make_mock_entry("entry_a")
-        coordinator = _make_mock_coordinator(entry)
-        domain_data = {"entry_a": coordinator}
+    async def test_single_entry_no_entry_id(self, hass):
+        """Returns the only coordinator when no entry_id is given; a disabled entry does not count."""
+        entry = _add_entry(hass, "entry_a")
+        _add_entry(hass, "entry_off", state=ConfigEntryState.NOT_LOADED, disabled_by=ConfigEntryDisabler.USER)
+        assert _get_coordinator(hass, None) is entry.runtime_data
 
-        result = _get_coordinator(domain_data, None)
-        assert result is coordinator
+    async def test_no_loaded_entries(self, hass):
+        """Raises HomeAssistantError when no entry is loaded."""
+        _add_entry(hass, "entry_a", state=ConfigEntryState.SETUP_ERROR)
+        with pytest.raises(HomeAssistantError, match="no active configuration entries"):
+            _get_coordinator(hass, None)
 
-    def test_multiple_entries_no_entry_id(self):
-        """Raises ServiceValidationError when multiple entries exist and no entry_id given."""
-
-        entry_a = _make_mock_entry("entry_a")
-        entry_b = _make_mock_entry("entry_b")
-        domain_data = {
-            "entry_a": _make_mock_coordinator(entry_a),
-            "entry_b": _make_mock_coordinator(entry_b),
-        }
-
-        with pytest.raises(ServiceValidationError, match="Multiple ACWD entries"):
-            _get_coordinator(domain_data, None)
+    @pytest.mark.parametrize("other_state", [ConfigEntryState.LOADED, ConfigEntryState.NOT_LOADED, ConfigEntryState.SETUP_ERROR])
+    async def test_multiple_entries_no_entry_id(self, hass, other_state):
+        """An account that is loaded, reloading or awaiting reauth makes an implicit call ambiguous."""
+        _add_entry(hass, "entry_a")
+        _add_entry(hass, "entry_b", state=other_state)
+        with pytest.raises(ServiceValidationError, match=r"Multiple ACWD entries.*entry_a, entry_b"):
+            _get_coordinator(hass, None)
 
 
 # ---------------------------------------------------------------------------
@@ -2112,3 +2112,25 @@ async def test_loaded_coordinators_skips_entries_not_loaded(hass):
         entry.add_to_hass(hass)
 
     assert _loaded_coordinators(hass) == {"loaded": coordinator}
+
+
+async def test_service_waits_for_entry_id_while_another_account_reloads(hass):
+    """With one account reloading, an import without entry_id fetches nothing; naming the loaded one works."""
+    _add_entry(hass, "entry_a", state=ConfigEntryState.NOT_LOADED)
+    entry_b = _add_entry(hass, "entry_b")
+    entry_b.runtime_data = coordinator = _make_mock_coordinator(entry_b)
+    coordinator.client.get_usage_data.return_value = {"objUsageGenerationResultSetTwo": [{"Hourly": "12:00 AM"}]}
+    coordinator.client.meter_number = "230057301"
+    data = {"date": _PAST, "granularity": "hourly"}
+
+    with (
+        patch("custom_components.acwd._async_wait_for_saved_statistics", new_callable=AsyncMock),
+        patch("custom_components.acwd.async_import_hourly_statistics", new_callable=AsyncMock) as mock_import,
+    ):
+        with pytest.raises(ServiceValidationError, match="Specify entry_id"):
+            await handle_import_hourly(MagicMock(hass=hass, data=data))
+        coordinator.client.get_usage_data.assert_not_called()
+
+        await handle_import_hourly(MagicMock(hass=hass, data={**data, "entry_id": "entry_b"}))
+
+    mock_import.assert_awaited_once()

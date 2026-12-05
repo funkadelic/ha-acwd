@@ -19,15 +19,18 @@ def make_mock_hass():
     hass.config_entries.async_unload_platforms = AsyncMock(return_value=True)
     hass.config_entries.async_forward_entry_setups = AsyncMock()
     hass.config_entries.async_loaded_entries = Mock(return_value=[])
+    hass.config_entries.async_entries = Mock(return_value=[])
     hass.async_add_executor_job = AsyncMock(side_effect=lambda func, *args: func(*args))
     return hass
 
 
 def load_coordinators(hass, coordinators):
     """Make hass report these {entry_id: coordinator} pairs as loaded entries, as services look them up."""
-    hass.config_entries.async_loaded_entries = Mock(
-        return_value=[MagicMock(entry_id=entry_id, runtime_data=coordinator) for entry_id, coordinator in coordinators.items()]
-    )
+    entries = [
+        MagicMock(entry_id=entry_id, runtime_data=coordinator, disabled_by=None) for entry_id, coordinator in coordinators.items()
+    ]
+    hass.config_entries.async_loaded_entries = Mock(return_value=entries)
+    hass.config_entries.async_entries = Mock(return_value=entries)
 
 
 def make_mock_entry(entry_id="test_entry_id"):
