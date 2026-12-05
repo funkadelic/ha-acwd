@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock, MagicMock, Mock, call, patch
 
 import pytest
 import requests
-from homeassistant.config_entries import ConfigEntryState, current_entry
+from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState, current_entry
 from homeassistant.core import CoreState
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady, HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.update_coordinator import UpdateFailed
@@ -25,6 +25,7 @@ from custom_components.acwd import (
     SERVICE_IMPORT_HOURLY,
     _async_wait_for_saved_statistics,
     _get_coordinator,
+    _loaded_coordinators,
     async_setup,
     async_setup_entry,
     async_unload_entry,
@@ -32,6 +33,7 @@ from custom_components.acwd import (
     handle_import_hourly,
 )
 from custom_components.acwd.const import DATE_FORMAT_SLASH_MDY, DEFAULT_RATE_PER_UNIT
+from tests.helpers import load_coordinators as _load_coordinators
 from tests.helpers import make_mock_coordinator as _make_mock_coordinator
 from tests.helpers import make_mock_entry as _make_mock_entry
 from tests.helpers import make_mock_hass as _make_mock_hass
@@ -117,7 +119,7 @@ class TestServiceRegistration:
         mock_client_cls.assert_called_once_with("test_user", "test_pass")
         mock_client.restore_session.assert_called_once_with(None)
         mock_coord_cls.assert_called_once_with(hass, mock_client, entry)
-        assert hass.data[DOMAIN][entry.entry_id] is mock_coord
+        assert entry.runtime_data is mock_coord
         hass.config_entries.async_forward_entry_setups.assert_called_once_with(entry, PLATFORMS)
 
     async def test_async_setup_entry_restores_session_cookies(self):
@@ -145,18 +147,17 @@ class TestServiceUnregistration:
     """Unloading never removes services, so they survive an integration reload."""
 
     async def test_last_entry_keeps_services(self):
-        """Unloading the last entry drops its coordinator but leaves both services registered."""
+        """Unloading the last entry logs out but leaves both services registered."""
         hass = _make_mock_hass()
         entry = _make_mock_entry("entry_a")
         coordinator = _make_mock_coordinator(entry)
 
-        hass.data[DOMAIN] = {entry.entry_id: coordinator}
+        entry.runtime_data = coordinator
 
         await async_unload_entry(hass, entry)
 
         hass.config_entries.async_unload_platforms.assert_called_once_with(entry, PLATFORMS)
         hass.services.async_remove.assert_not_called()
-        assert entry.entry_id not in hass.data.get(DOMAIN, {})
         coordinator.client.logout.assert_called_once()
 
     async def test_unload_logout_waits_for_in_flight_session(self):
@@ -164,7 +165,7 @@ class TestServiceUnregistration:
         hass = _make_mock_hass()
         entry = _make_mock_entry("entry_a")
         coordinator = _make_mock_coordinator(entry)
-        hass.data[DOMAIN] = {entry.entry_id: coordinator}
+        entry.runtime_data = coordinator
 
         async with coordinator.async_session():
             unload = asyncio.create_task(async_unload_entry(hass, entry))
@@ -175,41 +176,27 @@ class TestServiceUnregistration:
         coordinator.client.logout.assert_called_once()
 
     async def test_unload_logout_failure_is_silenced(self):
-        """A failing logout on unload is swallowed and the coordinator is still dropped."""
+        """A failing logout on unload is swallowed and the unload still succeeds."""
         hass = _make_mock_hass()
         entry = _make_mock_entry("entry_a")
         coordinator = _make_mock_coordinator(entry)
         coordinator.client.logout.side_effect = RuntimeError("logout failed")
-        hass.data[DOMAIN] = {entry.entry_id: coordinator}
+        entry.runtime_data = coordinator
 
         assert await async_unload_entry(hass, entry) is True
 
-        assert entry.entry_id not in hass.data[DOMAIN]
-
-    async def test_unload_with_no_domain_data_does_not_raise(self):
-        """Unloading when hass.data has no DOMAIN key at all does not crash (default {} fallback)."""
-        hass = _make_mock_hass()
-        entry = _make_mock_entry("entry_a")
-        hass.data = {}  # no DOMAIN key present
-        hass.config_entries.async_loaded_entries = Mock(return_value=[])
-
-        result = await async_unload_entry(hass, entry)
-
-        assert result is True
-
     async def test_unload_failure_skips_cleanup(self):
-        """When platform unload fails, data and services are left untouched."""
+        """When platform unload fails, the session stays open and services stay registered."""
         hass = _make_mock_hass()
         entry = _make_mock_entry("entry_a")
         coordinator = _make_mock_coordinator(entry)
 
-        hass.data[DOMAIN] = {entry.entry_id: coordinator}
+        entry.runtime_data = coordinator
         hass.config_entries.async_unload_platforms = AsyncMock(return_value=False)
 
         result = await async_unload_entry(hass, entry)
 
         assert result is False
-        assert entry.entry_id in hass.data[DOMAIN]
         hass.services.async_remove.assert_not_called()
         coordinator.client.logout.assert_not_called()
 
@@ -228,7 +215,7 @@ class TestServiceValidation:
         hass = _make_mock_hass()
         entry = _make_mock_entry()
         coordinator = _make_mock_coordinator(entry)
-        hass.data[DOMAIN] = {entry.entry_id: coordinator}
+        _load_coordinators(hass, {entry.entry_id: coordinator})
 
         future_date = datetime.date(2099, 1, 1)
         call = MagicMock()
@@ -244,7 +231,7 @@ class TestServiceValidation:
         hass = _make_mock_hass()
         entry = _make_mock_entry()
         coordinator = _make_mock_coordinator(entry)
-        hass.data[DOMAIN] = {entry.entry_id: coordinator}
+        _load_coordinators(hass, {entry.entry_id: coordinator})
 
         today = dt_util.now().date()  # HA clock, as the handler uses; the local date differs near midnight UTC
         call = MagicMock()
@@ -260,7 +247,7 @@ class TestServiceValidation:
         hass = _make_mock_hass()
         entry = _make_mock_entry()
         coordinator = _make_mock_coordinator(entry)
-        hass.data[DOMAIN] = {entry.entry_id: coordinator}
+        _load_coordinators(hass, {entry.entry_id: coordinator})
 
         past_date = datetime.date.today() - datetime.timedelta(days=2)
         hourly_records = [{"Hourly": "12:00 AM", "UsageValue": 1.0}]
@@ -298,7 +285,7 @@ class TestServiceValidation:
         entry_b.data = {"username": "user_b", "password": "pass_b"}
         coordinator_a = _make_mock_coordinator(entry_a)
         coordinator_b = _make_mock_coordinator(entry_b)
-        hass.data[DOMAIN] = {"entry_a": coordinator_a, "entry_b": coordinator_b}
+        _load_coordinators(hass, {"entry_a": coordinator_a, "entry_b": coordinator_b})
 
         past_date = datetime.date.today() - datetime.timedelta(days=2)
         call_obj = MagicMock()
@@ -323,10 +310,10 @@ class TestServiceValidation:
             coordinator_a.client.get_usage_data.assert_not_called()
 
     async def test_no_config_raises_error(self):
-        """When hass.data has no DOMAIN entry, handler raises HomeAssistantError."""
+        """With no loaded ACWD entry, the handler raises HomeAssistantError."""
 
         hass = _make_mock_hass()
-        hass.data = {}  # No domain data at all
+        hass.config_entries.async_loaded_entries.return_value = []
 
         past_date = datetime.date.today() - datetime.timedelta(days=2)
         call = MagicMock()
@@ -342,7 +329,7 @@ class TestServiceValidation:
         hass = _make_mock_hass()
         entry = _make_mock_entry()
         coordinator = _make_mock_coordinator(entry)
-        hass.data[DOMAIN] = {entry.entry_id: coordinator}
+        _load_coordinators(hass, {entry.entry_id: coordinator})
 
         call = MagicMock()
         call.hass = hass
@@ -360,7 +347,7 @@ class TestServiceValidation:
         hass = _make_mock_hass()
         entry = _make_mock_entry()
         coordinator = _make_mock_coordinator(entry)
-        hass.data[DOMAIN] = {entry.entry_id: coordinator}
+        _load_coordinators(hass, {entry.entry_id: coordinator})
 
         same_date = datetime.date(2025, 12, 5)
         call_obj = MagicMock()
@@ -387,7 +374,7 @@ class TestServiceValidation:
         hass = _make_mock_hass()
         entry = _make_mock_entry()
         coordinator = _make_mock_coordinator(entry)
-        hass.data[DOMAIN] = {entry.entry_id: coordinator}
+        _load_coordinators(hass, {entry.entry_id: coordinator})
 
         start_date = datetime.date(2025, 12, 1)
         end_date = datetime.date(2025, 12, 5)
@@ -424,7 +411,7 @@ class TestServiceValidation:
         entry_b.data = {"username": "user_b", "password": "pass_b"}
         coordinator_a = _make_mock_coordinator(entry_a)
         coordinator_b = _make_mock_coordinator(entry_b)
-        hass.data[DOMAIN] = {"entry_a": coordinator_a, "entry_b": coordinator_b}
+        _load_coordinators(hass, {"entry_a": coordinator_a, "entry_b": coordinator_b})
 
         call_obj = MagicMock()
         call_obj.hass = hass
@@ -457,49 +444,49 @@ class TestServiceValidation:
 # ---------------------------------------------------------------------------
 
 
+def _add_entry(hass, entry_id, state=ConfigEntryState.LOADED, disabled_by=None):
+    """Add an ACWD entry; a loaded one gets a coordinator as its runtime data."""
+    entry = MockConfigEntry(domain=DOMAIN, entry_id=entry_id, state=state, disabled_by=disabled_by)
+    if state is ConfigEntryState.LOADED:
+        entry.runtime_data = MagicMock()
+    entry.add_to_hass(hass)
+    return entry
+
+
 class TestGetCoordinator:
     """Tests for _get_coordinator entry_id lookup and multi-entry disambiguation."""
 
-    def test_entry_id_found(self):
-        """Returns coordinator when entry_id matches a known entry."""
-        entry = _make_mock_entry("entry_a")
-        coordinator = _make_mock_coordinator(entry)
-        domain_data = {"entry_a": coordinator}
+    async def test_entry_id_found(self, hass):
+        """Returns coordinator when entry_id matches a loaded entry, even with others set up."""
+        entry = _add_entry(hass, "entry_a")
+        _add_entry(hass, "entry_b", state=ConfigEntryState.SETUP_RETRY)
+        assert _get_coordinator(hass, "entry_a") is entry.runtime_data
 
-        result = _get_coordinator(domain_data, "entry_a")
-        assert result is coordinator
-
-    def test_entry_id_not_found(self):
-        """Raises ServiceValidationError when entry_id doesn't match any entry."""
-
-        entry = _make_mock_entry("entry_a")
-        coordinator = _make_mock_coordinator(entry)
-        domain_data = {"entry_a": coordinator}
-
+    async def test_entry_id_not_found(self, hass):
+        """Raises ServiceValidationError when entry_id doesn't match a loaded entry."""
+        _add_entry(hass, "entry_a")
         with pytest.raises(ServiceValidationError, match="Unknown entry_id"):
-            _get_coordinator(domain_data, "nonexistent")
+            _get_coordinator(hass, "nonexistent")
 
-    def test_single_entry_no_entry_id(self):
-        """Returns the only coordinator when no entry_id given and one entry exists."""
-        entry = _make_mock_entry("entry_a")
-        coordinator = _make_mock_coordinator(entry)
-        domain_data = {"entry_a": coordinator}
+    async def test_single_entry_no_entry_id(self, hass):
+        """Returns the only coordinator when no entry_id is given; a disabled entry does not count."""
+        entry = _add_entry(hass, "entry_a")
+        _add_entry(hass, "entry_off", state=ConfigEntryState.NOT_LOADED, disabled_by=ConfigEntryDisabler.USER)
+        assert _get_coordinator(hass, None) is entry.runtime_data
 
-        result = _get_coordinator(domain_data, None)
-        assert result is coordinator
+    async def test_no_loaded_entries(self, hass):
+        """Raises HomeAssistantError when no entry is loaded."""
+        _add_entry(hass, "entry_a", state=ConfigEntryState.SETUP_ERROR)
+        with pytest.raises(HomeAssistantError, match="no active configuration entries"):
+            _get_coordinator(hass, None)
 
-    def test_multiple_entries_no_entry_id(self):
-        """Raises ServiceValidationError when multiple entries exist and no entry_id given."""
-
-        entry_a = _make_mock_entry("entry_a")
-        entry_b = _make_mock_entry("entry_b")
-        domain_data = {
-            "entry_a": _make_mock_coordinator(entry_a),
-            "entry_b": _make_mock_coordinator(entry_b),
-        }
-
-        with pytest.raises(ServiceValidationError, match="Multiple ACWD entries"):
-            _get_coordinator(domain_data, None)
+    @pytest.mark.parametrize("other_state", [ConfigEntryState.LOADED, ConfigEntryState.NOT_LOADED, ConfigEntryState.SETUP_ERROR])
+    async def test_multiple_entries_no_entry_id(self, hass, other_state):
+        """An account that is loaded, reloading or awaiting reauth makes an implicit call ambiguous."""
+        _add_entry(hass, "entry_a")
+        _add_entry(hass, "entry_b", state=other_state)
+        with pytest.raises(ServiceValidationError, match=r"Multiple ACWD entries.*entry_a, entry_b"):
+            _get_coordinator(hass, None)
 
 
 # ---------------------------------------------------------------------------
@@ -516,7 +503,7 @@ class TestHandleImportHourlyErrors:
         coordinator = _make_stub_coordinator()
         coordinator.client.login.return_value = False
         hass = coordinator.hass
-        hass.data[DOMAIN] = {coordinator.entry.entry_id: coordinator}
+        _load_coordinators(hass, {coordinator.entry.entry_id: coordinator})
 
         past_date = datetime.date.today() - datetime.timedelta(days=2)
         call = MagicMock()
@@ -538,7 +525,7 @@ class TestHandleImportHourlyErrors:
         hass = _make_mock_hass()
         entry = _make_mock_entry()
         coordinator = _make_mock_coordinator(entry)
-        hass.data[DOMAIN] = {entry.entry_id: coordinator}
+        _load_coordinators(hass, {entry.entry_id: coordinator})
 
         past_date = datetime.date.today() - datetime.timedelta(days=2)
         call = MagicMock()
@@ -557,7 +544,7 @@ class TestHandleImportHourlyErrors:
         hass = _make_mock_hass()
         entry = _make_mock_entry()
         coordinator = _make_mock_coordinator(entry)
-        hass.data[DOMAIN] = {entry.entry_id: coordinator}
+        _load_coordinators(hass, {entry.entry_id: coordinator})
 
         past_date = datetime.date.today() - datetime.timedelta(days=2)
         call = MagicMock()
@@ -577,7 +564,7 @@ class TestHandleImportHourlyErrors:
         hass = _make_mock_hass()
         entry = _make_mock_entry()
         coordinator = _make_mock_coordinator(entry)
-        hass.data[DOMAIN] = {entry.entry_id: coordinator}
+        _load_coordinators(hass, {entry.entry_id: coordinator})
 
         past_date = datetime.date.today() - datetime.timedelta(days=2)
         call = MagicMock()
@@ -606,7 +593,7 @@ class TestHandleImportDailyErrors:
         coordinator = _make_stub_coordinator()
         coordinator.client.login.return_value = False
         hass = coordinator.hass
-        hass.data[DOMAIN] = {coordinator.entry.entry_id: coordinator}
+        _load_coordinators(hass, {coordinator.entry.entry_id: coordinator})
 
         call = MagicMock()
         call.hass = hass
@@ -630,7 +617,7 @@ class TestHandleImportDailyErrors:
         hass = _make_mock_hass()
         entry = _make_mock_entry()
         coordinator = _make_mock_coordinator(entry)
-        hass.data[DOMAIN] = {entry.entry_id: coordinator}
+        _load_coordinators(hass, {entry.entry_id: coordinator})
 
         call = MagicMock()
         call.hass = hass
@@ -652,7 +639,7 @@ class TestHandleImportDailyErrors:
         hass = _make_mock_hass()
         entry = _make_mock_entry()
         coordinator = _make_mock_coordinator(entry)
-        hass.data[DOMAIN] = {entry.entry_id: coordinator}
+        _load_coordinators(hass, {entry.entry_id: coordinator})
 
         call = MagicMock()
         call.hass = hass
@@ -674,7 +661,7 @@ class TestHandleImportDailyErrors:
         hass = _make_mock_hass()
         entry = _make_mock_entry()
         coordinator = _make_mock_coordinator(entry)
-        hass.data[DOMAIN] = {entry.entry_id: coordinator}
+        _load_coordinators(hass, {entry.entry_id: coordinator})
 
         call = MagicMock()
         call.hass = hass
@@ -704,7 +691,7 @@ class TestHandleImportHourlyEdgeCases:
         hass = _make_mock_hass()
         entry = _make_mock_entry()
         coordinator = _make_mock_coordinator(entry)
-        hass.data[DOMAIN] = {entry.entry_id: coordinator}
+        _load_coordinators(hass, {entry.entry_id: coordinator})
 
         past_date = datetime.date.today() - datetime.timedelta(days=2)
         hourly_records = [{"Hourly": "12:00 AM", "UsageValue": 1.0}]
@@ -738,7 +725,7 @@ class TestHandleImportHourlyEdgeCases:
         hass = _make_mock_hass()
         entry = _make_mock_entry()
         coordinator = _make_mock_coordinator(entry)
-        hass.data[DOMAIN] = {entry.entry_id: coordinator}
+        _load_coordinators(hass, {entry.entry_id: coordinator})
 
         past_date = datetime.date.today() - datetime.timedelta(days=2)
         call = MagicMock()
@@ -756,7 +743,7 @@ class TestHandleImportHourlyEdgeCases:
         hass = _make_mock_hass()
         entry = _make_mock_entry()
         coordinator = _make_mock_coordinator(entry)
-        hass.data[DOMAIN] = {entry.entry_id: coordinator}
+        _load_coordinators(hass, {entry.entry_id: coordinator})
 
         past_date = datetime.date.today() - datetime.timedelta(days=2)
         call = MagicMock()
@@ -774,7 +761,7 @@ class TestHandleImportHourlyEdgeCases:
         hass = _make_mock_hass()
         entry = _make_mock_entry()
         coordinator = _make_mock_coordinator(entry)
-        hass.data[DOMAIN] = {entry.entry_id: coordinator}
+        _load_coordinators(hass, {entry.entry_id: coordinator})
 
         past_date = datetime.date.today() - datetime.timedelta(days=2)
         call = MagicMock()
@@ -792,7 +779,7 @@ class TestHandleImportHourlyEdgeCases:
         hass = _make_mock_hass()
         entry = _make_mock_entry()
         coordinator = _make_mock_coordinator(entry)
-        hass.data[DOMAIN] = {entry.entry_id: coordinator}
+        _load_coordinators(hass, {entry.entry_id: coordinator})
 
         past_date = datetime.date.today() - datetime.timedelta(days=2)
         call = MagicMock()
@@ -824,7 +811,7 @@ class TestHandleImportDailyEdgeCases:
         hass = _make_mock_hass()
         entry = _make_mock_entry()
         coordinator = _make_mock_coordinator(entry)
-        hass.data[DOMAIN] = {entry.entry_id: coordinator}
+        _load_coordinators(hass, {entry.entry_id: coordinator})
 
         call = MagicMock()
         call.hass = hass
@@ -844,7 +831,7 @@ class TestHandleImportDailyEdgeCases:
         hass = _make_mock_hass()
         entry = _make_mock_entry()
         coordinator = _make_mock_coordinator(entry)
-        hass.data[DOMAIN] = {entry.entry_id: coordinator}
+        _load_coordinators(hass, {entry.entry_id: coordinator})
 
         call = MagicMock()
         call.hass = hass
@@ -864,7 +851,7 @@ class TestHandleImportDailyEdgeCases:
         hass = _make_mock_hass()
         entry = _make_mock_entry()
         coordinator = _make_mock_coordinator(entry)
-        hass.data[DOMAIN] = {entry.entry_id: coordinator}
+        _load_coordinators(hass, {entry.entry_id: coordinator})
 
         call = MagicMock()
         call.hass = hass
@@ -884,7 +871,7 @@ class TestHandleImportDailyEdgeCases:
         hass = _make_mock_hass()
         entry = _make_mock_entry()
         coordinator = _make_mock_coordinator(entry)
-        hass.data[DOMAIN] = {entry.entry_id: coordinator}
+        _load_coordinators(hass, {entry.entry_id: coordinator})
 
         call = MagicMock()
         call.hass = hass
@@ -911,7 +898,7 @@ def _make_stub_coordinator(client=None):
     """Return a SimpleNamespace stub with the real coordinator session and poll methods bound."""
     import types
 
-    from custom_components.acwd import ACWDDataUpdateCoordinator
+    from custom_components.acwd.coordinator import ACWDDataUpdateCoordinator
 
     if client is None:
         client = MagicMock()
@@ -1272,7 +1259,7 @@ class TestCoordinatorImportTodayHourlyData:
         """Create a coordinator stub using SimpleNamespace pattern (decision [03-01])."""
         import types
 
-        from custom_components.acwd import ACWDDataUpdateCoordinator
+        from custom_components.acwd.coordinator import ACWDDataUpdateCoordinator
 
         hass = _make_mock_hass()
         entry = _make_mock_entry()
@@ -1298,10 +1285,10 @@ class TestCoordinatorImportTodayHourlyData:
         coord.client.meter_number = "230057301"
 
         with (
-            patch("custom_components.acwd.dt_util") as mock_dt_util,
-            patch("custom_components.acwd.local_midnight") as mock_midnight,
+            patch("custom_components.acwd.coordinator.dt_util") as mock_dt_util,
+            patch("custom_components.acwd.coordinator.local_midnight") as mock_midnight,
             patch(
-                "custom_components.acwd.async_import_hourly_statistics",
+                "custom_components.acwd.coordinator.async_import_hourly_statistics",
                 new_callable=AsyncMock,
             ) as mock_import,
         ):
@@ -1318,9 +1305,9 @@ class TestCoordinatorImportTodayHourlyData:
         coord.client.get_usage_data.return_value = None
 
         with (
-            patch("custom_components.acwd.dt_util") as mock_dt_util,
+            patch("custom_components.acwd.coordinator.dt_util") as mock_dt_util,
             patch(
-                "custom_components.acwd.async_import_hourly_statistics",
+                "custom_components.acwd.coordinator.async_import_hourly_statistics",
                 new_callable=AsyncMock,
             ) as mock_import,
         ):
@@ -1341,9 +1328,9 @@ class TestCoordinatorImportTodayHourlyData:
         coord.client.meter_number = None
 
         with (
-            patch("custom_components.acwd.dt_util") as mock_dt_util,
+            patch("custom_components.acwd.coordinator.dt_util") as mock_dt_util,
             patch(
-                "custom_components.acwd.async_import_hourly_statistics",
+                "custom_components.acwd.coordinator.async_import_hourly_statistics",
                 new_callable=AsyncMock,
             ) as mock_import,
         ):
@@ -1360,9 +1347,9 @@ class TestCoordinatorImportTodayHourlyData:
         coord.client.meter_number = "230057301"
 
         with (
-            patch("custom_components.acwd.dt_util") as mock_dt_util,
+            patch("custom_components.acwd.coordinator.dt_util") as mock_dt_util,
             patch(
-                "custom_components.acwd.async_import_hourly_statistics",
+                "custom_components.acwd.coordinator.async_import_hourly_statistics",
                 new_callable=AsyncMock,
             ) as mock_import,
         ):
@@ -1384,10 +1371,10 @@ class TestCoordinatorImportTodayHourlyData:
         coord.client.meter_number = "230057301"
 
         with (
-            patch("custom_components.acwd.dt_util") as mock_dt_util,
-            patch("custom_components.acwd.local_midnight") as mock_midnight,
+            patch("custom_components.acwd.coordinator.dt_util") as mock_dt_util,
+            patch("custom_components.acwd.coordinator.local_midnight") as mock_midnight,
             patch(
-                "custom_components.acwd.async_import_hourly_statistics",
+                "custom_components.acwd.coordinator.async_import_hourly_statistics",
                 new_callable=AsyncMock,
             ) as mock_import,
         ):
@@ -1406,10 +1393,10 @@ class TestCoordinatorImportTodayHourlyData:
         coord.client.meter_number = "230057301"
 
         with (
-            patch("custom_components.acwd.dt_util") as mock_dt_util,
-            patch("custom_components.acwd.local_midnight") as mock_midnight,
+            patch("custom_components.acwd.coordinator.dt_util") as mock_dt_util,
+            patch("custom_components.acwd.coordinator.local_midnight") as mock_midnight,
             patch(
-                "custom_components.acwd.async_import_hourly_statistics",
+                "custom_components.acwd.coordinator.async_import_hourly_statistics",
                 new_callable=AsyncMock,
             ) as mock_import,
         ):
@@ -1439,10 +1426,10 @@ class TestCoordinatorImportTodayHourlyData:
         coord.client.meter_number = "230057301"
 
         with (
-            patch("custom_components.acwd.dt_util") as mock_dt_util,
-            patch("custom_components.acwd.local_midnight"),
-            patch("custom_components.acwd.async_import_hourly_statistics", new_callable=AsyncMock),
-            patch("custom_components.acwd._LOGGER") as mock_logger,
+            patch("custom_components.acwd.coordinator.dt_util") as mock_dt_util,
+            patch("custom_components.acwd.coordinator.local_midnight"),
+            patch("custom_components.acwd.coordinator.async_import_hourly_statistics", new_callable=AsyncMock),
+            patch("custom_components.acwd.coordinator._LOGGER") as mock_logger,
         ):
             mock_dt_util.now.return_value = datetime.datetime(2025, 12, 10, 14, 0, 0)
 
@@ -1465,10 +1452,10 @@ class TestCoordinatorImportTodayHourlyData:
         coord.client.meter_number = "230057301"
 
         with (
-            patch("custom_components.acwd.dt_util") as mock_dt_util,
-            patch("custom_components.acwd.local_midnight"),
-            patch("custom_components.acwd.async_import_hourly_statistics", new_callable=AsyncMock) as mock_import,
-            patch("custom_components.acwd._LOGGER") as mock_logger,
+            patch("custom_components.acwd.coordinator.dt_util") as mock_dt_util,
+            patch("custom_components.acwd.coordinator.local_midnight"),
+            patch("custom_components.acwd.coordinator.async_import_hourly_statistics", new_callable=AsyncMock) as mock_import,
+            patch("custom_components.acwd.coordinator._LOGGER") as mock_logger,
         ):
             mock_dt_util.now.return_value = datetime.datetime(2025, 12, 10, 14, 0, 0)
 
@@ -1484,10 +1471,10 @@ class TestCoordinatorImportTodayHourlyData:
         coord.client.meter_number = "230057301"
 
         with (
-            patch("custom_components.acwd.dt_util") as mock_dt_util,
-            patch("custom_components.acwd.local_midnight"),
+            patch("custom_components.acwd.coordinator.dt_util") as mock_dt_util,
+            patch("custom_components.acwd.coordinator.local_midnight"),
             patch(
-                "custom_components.acwd.async_import_hourly_statistics",
+                "custom_components.acwd.coordinator.async_import_hourly_statistics",
                 new_callable=AsyncMock,
             ) as mock_import,
         ):
@@ -1502,7 +1489,7 @@ class TestCoordinatorImportTodayHourlyData:
         coord = self._make_coordinator()
         coord.client.get_usage_data.side_effect = RuntimeError("boom")
 
-        with patch("custom_components.acwd.dt_util") as mock_dt_util:
+        with patch("custom_components.acwd.coordinator.dt_util") as mock_dt_util:
             mock_dt_util.now.return_value = datetime.datetime(2025, 12, 10, 14, 0, 0)
 
             # Should not raise
@@ -1521,7 +1508,7 @@ class TestCoordinatorImportYesterdayCompleteData:
         """Create a coordinator stub using SimpleNamespace pattern (decision [03-01])."""
         import types
 
-        from custom_components.acwd import ACWDDataUpdateCoordinator
+        from custom_components.acwd.coordinator import ACWDDataUpdateCoordinator
 
         hass = _make_mock_hass()
         entry = _make_mock_entry()
@@ -1544,8 +1531,8 @@ class TestCoordinatorImportYesterdayCompleteData:
         coord.client.meter_number = "230057301"
 
         with (
-            patch("custom_components.acwd.dt_util") as mock_dt_util,
-            patch("custom_components.acwd.async_import_hourly_statistics", new_callable=AsyncMock) as mock_import,
+            patch("custom_components.acwd.coordinator.dt_util") as mock_dt_util,
+            patch("custom_components.acwd.coordinator.async_import_hourly_statistics", new_callable=AsyncMock) as mock_import,
         ):
             mock_dt_util.now.return_value = datetime.datetime(2025, 12, 10, 14, 0, 0)
 
@@ -1563,8 +1550,8 @@ class TestCoordinatorImportYesterdayCompleteData:
         coord.client.meter_number = "230057301"
 
         with (
-            patch("custom_components.acwd.dt_util") as mock_dt_util,
-            patch("custom_components.acwd.async_import_hourly_statistics", new_callable=AsyncMock) as mock_import,
+            patch("custom_components.acwd.coordinator.dt_util") as mock_dt_util,
+            patch("custom_components.acwd.coordinator.async_import_hourly_statistics", new_callable=AsyncMock) as mock_import,
         ):
             mock_dt_util.now.return_value = datetime.datetime(2025, 12, 10, 14, 0, 0)
 
@@ -1585,8 +1572,8 @@ class TestCoordinatorImportYesterdayCompleteData:
         coord.client.meter_number = "230057301"
 
         with (
-            patch("custom_components.acwd.dt_util") as mock_dt_util,
-            patch("custom_components.acwd.async_import_hourly_statistics", new_callable=AsyncMock) as mock_import,
+            patch("custom_components.acwd.coordinator.dt_util") as mock_dt_util,
+            patch("custom_components.acwd.coordinator.async_import_hourly_statistics", new_callable=AsyncMock) as mock_import,
         ):
             mock_dt_util.now.return_value = datetime.datetime(2025, 12, 10, 14, 0, 0)
 
@@ -1603,8 +1590,8 @@ class TestCoordinatorImportYesterdayCompleteData:
         coord.client.meter_number = "230057301"
 
         with (
-            patch("custom_components.acwd.dt_util") as mock_dt_util,
-            patch("custom_components.acwd.async_import_hourly_statistics", new_callable=AsyncMock) as mock_import,
+            patch("custom_components.acwd.coordinator.dt_util") as mock_dt_util,
+            patch("custom_components.acwd.coordinator.async_import_hourly_statistics", new_callable=AsyncMock) as mock_import,
         ):
             mock_dt_util.now.return_value = datetime.datetime(2025, 12, 10, 14, 0, 0)
 
@@ -1622,10 +1609,10 @@ class TestCoordinatorImportYesterdayCompleteData:
         coord.client.meter_number = "230057301"
 
         with (
-            patch("custom_components.acwd.dt_util") as mock_dt_util,
-            patch("custom_components.acwd.local_midnight") as mock_midnight,
+            patch("custom_components.acwd.coordinator.dt_util") as mock_dt_util,
+            patch("custom_components.acwd.coordinator.local_midnight") as mock_midnight,
             patch(
-                "custom_components.acwd.async_import_hourly_statistics",
+                "custom_components.acwd.coordinator.async_import_hourly_statistics",
                 new_callable=AsyncMock,
             ) as mock_import,
         ):
@@ -1653,8 +1640,8 @@ class TestCoordinatorImportYesterdayCompleteData:
         coord.client.meter_number = "230057301"
 
         with (
-            patch("custom_components.acwd.dt_util") as mock_dt_util,
-            patch("custom_components.acwd.async_import_hourly_statistics", new_callable=AsyncMock) as mock_import,
+            patch("custom_components.acwd.coordinator.dt_util") as mock_dt_util,
+            patch("custom_components.acwd.coordinator.async_import_hourly_statistics", new_callable=AsyncMock) as mock_import,
         ):
             mock_dt_util.now.return_value = datetime.datetime(2025, 12, 10, 14, 0, 0)
             await coord._import_yesterday_complete_data()
@@ -1668,9 +1655,9 @@ class TestCoordinatorImportYesterdayCompleteData:
         coord._yesterday_done = datetime.date(2025, 12, 9)
 
         with (
-            patch("custom_components.acwd.dt_util") as mock_dt_util,
+            patch("custom_components.acwd.coordinator.dt_util") as mock_dt_util,
             patch(
-                "custom_components.acwd.async_import_hourly_statistics",
+                "custom_components.acwd.coordinator.async_import_hourly_statistics",
                 new_callable=AsyncMock,
             ) as mock_import,
         ):
@@ -1688,9 +1675,9 @@ class TestCoordinatorImportYesterdayCompleteData:
         coord._yesterday_done = datetime.date(2025, 12, 9)
 
         with (
-            patch("custom_components.acwd.dt_util") as mock_dt_util,
+            patch("custom_components.acwd.coordinator.dt_util") as mock_dt_util,
             patch(
-                "custom_components.acwd.async_import_hourly_statistics",
+                "custom_components.acwd.coordinator.async_import_hourly_statistics",
                 new_callable=AsyncMock,
             ) as mock_import,
         ):
@@ -1708,9 +1695,9 @@ class TestCoordinatorImportYesterdayCompleteData:
         coord.client.get_usage_data.return_value = None
 
         with (
-            patch("custom_components.acwd.dt_util") as mock_dt_util,
+            patch("custom_components.acwd.coordinator.dt_util") as mock_dt_util,
             patch(
-                "custom_components.acwd.async_import_hourly_statistics",
+                "custom_components.acwd.coordinator.async_import_hourly_statistics",
                 new_callable=AsyncMock,
             ) as mock_import,
         ):
@@ -1732,9 +1719,9 @@ class TestCoordinatorImportYesterdayCompleteData:
         coord.client.meter_number = None
 
         with (
-            patch("custom_components.acwd.dt_util") as mock_dt_util,
+            patch("custom_components.acwd.coordinator.dt_util") as mock_dt_util,
             patch(
-                "custom_components.acwd.async_import_hourly_statistics",
+                "custom_components.acwd.coordinator.async_import_hourly_statistics",
                 new_callable=AsyncMock,
             ) as mock_import,
         ):
@@ -1752,9 +1739,9 @@ class TestCoordinatorImportYesterdayCompleteData:
         coord.client.meter_number = "230057301"
 
         with (
-            patch("custom_components.acwd.dt_util") as mock_dt_util,
+            patch("custom_components.acwd.coordinator.dt_util") as mock_dt_util,
             patch(
-                "custom_components.acwd.async_import_hourly_statistics",
+                "custom_components.acwd.coordinator.async_import_hourly_statistics",
                 new_callable=AsyncMock,
             ) as mock_import,
         ):
@@ -1770,7 +1757,7 @@ class TestCoordinatorImportYesterdayCompleteData:
         coord = self._make_coordinator()
         coord.client.get_usage_data.side_effect = RuntimeError("boom")
 
-        with patch("custom_components.acwd.dt_util") as mock_dt_util:
+        with patch("custom_components.acwd.coordinator.dt_util") as mock_dt_util:
             mock_now = datetime.datetime(2025, 12, 10, 6, 0, 0)
             mock_dt_util.now.return_value = mock_now
 
@@ -1788,7 +1775,8 @@ class TestACWDDataUpdateCoordinatorInit:
 
     def test_constructor_sets_attributes(self):
         """Instantiating ACWDDataUpdateCoordinator sets client, entry, and _last_hourly_import_date."""
-        from custom_components.acwd import _LOGGER, DOMAIN, UPDATE_INTERVAL, ACWDDataUpdateCoordinator
+        from custom_components.acwd.const import DOMAIN
+        from custom_components.acwd.coordinator import _LOGGER, UPDATE_INTERVAL, ACWDDataUpdateCoordinator
 
         hass = _make_mock_hass()
         client = MagicMock()
@@ -1843,14 +1831,14 @@ class TestCoordinatorSessionEndToEnd:
 
         with (
             patch.object(hass.config_entries, "async_forward_entry_setups", AsyncMock()),
-            patch("custom_components.acwd.async_import_hourly_statistics", AsyncMock()),
+            patch("custom_components.acwd.coordinator.async_import_hourly_statistics", AsyncMock()),
             patch("custom_components.acwd.ACWDClient.login") as login,
             patch("requests.Session.get", side_effect=_session_get) as get,
             patch("requests.Session.post", side_effect=_session_post),
         ):
             assert await async_setup_entry(hass, entry) is True
 
-        coordinator = hass.data[DOMAIN][entry.entry_id]
+        coordinator = entry.runtime_data
         assert coordinator.data == BILLING
         login.assert_not_called()
         assert get.call_args_list[0].kwargs["allow_redirects"] is False
@@ -1892,14 +1880,14 @@ def _service_post(url, **_kwargs):
 
 
 def _stub_with_real_client(cookies=None):
-    """Return a stub coordinator wrapping a real client, registered in its hass.data."""
+    """Return a stub coordinator wrapping a real client, reported as a loaded entry."""
     from tests.helpers import make_client
 
     client = make_client()
     client.restore_session(cookies)
     stub = _make_stub_coordinator(client)
     stub.entry.data = {**stub.entry.data, "session_cookies": cookies}
-    stub.hass.data[DOMAIN] = {stub.entry.entry_id: stub}
+    _load_coordinators(stub.hass, {stub.entry.entry_id: stub})
     return stub
 
 
@@ -1992,7 +1980,7 @@ class TestServiceSharedSession:
         client.meter_number = "230057301"
         client.get_usage_data.return_value = {"objUsageGenerationResultSetTwo": HOURLY_RECORDS}
         stub = _make_stub_coordinator(client)
-        stub.hass.data[DOMAIN] = {stub.entry.entry_id: stub}
+        _load_coordinators(stub.hass, {stub.entry.entry_id: stub})
         first_in, release = asyncio.Event(), asyncio.Event()
         fetches = []
 
@@ -2032,7 +2020,7 @@ async def test_wait_for_saved_statistics_only_once_running(state, waits):
 def _service_call(hass, **data):
     entry = _make_mock_entry()
     coordinator = _make_mock_coordinator(entry)
-    hass.data[DOMAIN] = {entry.entry_id: coordinator}
+    _load_coordinators(hass, {entry.entry_id: coordinator})
     coordinator.client.get_usage_data.return_value = {"objUsageGenerationResultSetTwo": [{"Hourly": "12:00 AM"}]}
     coordinator.client.meter_number = "230057301"
     return MagicMock(hass=hass, data=data)
@@ -2074,3 +2062,38 @@ async def test_import_service_does_not_import_when_the_wait_fails(handler, impor
     ):
         await handler(call)
     mock_importer.assert_not_called()
+
+
+async def test_loaded_coordinators_skips_entries_not_loaded(hass):
+    """Services see only this domain's loaded entries; one still retrying setup has no coordinator yet."""
+    loaded = MockConfigEntry(domain=DOMAIN, entry_id="loaded", state=ConfigEntryState.LOADED)
+    loaded.runtime_data = coordinator = MagicMock()
+    retrying = MockConfigEntry(domain=DOMAIN, entry_id="retrying", state=ConfigEntryState.SETUP_RETRY)
+    other = MockConfigEntry(domain="other", entry_id="other", state=ConfigEntryState.LOADED)
+    other.runtime_data = MagicMock()
+    for entry in (loaded, retrying, other):
+        entry.add_to_hass(hass)
+
+    assert _loaded_coordinators(hass) == {"loaded": coordinator}
+
+
+async def test_service_waits_for_entry_id_while_another_account_reloads(hass):
+    """With one account reloading, an import without entry_id fetches nothing; naming the loaded one works."""
+    _add_entry(hass, "entry_a", state=ConfigEntryState.NOT_LOADED)
+    entry_b = _add_entry(hass, "entry_b")
+    entry_b.runtime_data = coordinator = _make_mock_coordinator(entry_b)
+    coordinator.client.get_usage_data.return_value = {"objUsageGenerationResultSetTwo": [{"Hourly": "12:00 AM"}]}
+    coordinator.client.meter_number = "230057301"
+    data = {"date": _PAST, "granularity": "hourly"}
+
+    with (
+        patch("custom_components.acwd._async_wait_for_saved_statistics", new_callable=AsyncMock),
+        patch("custom_components.acwd.async_import_hourly_statistics", new_callable=AsyncMock) as mock_import,
+    ):
+        with pytest.raises(ServiceValidationError, match="Specify entry_id"):
+            await handle_import_hourly(MagicMock(hass=hass, data=data))
+        coordinator.client.get_usage_data.assert_not_called()
+
+        await handle_import_hourly(MagicMock(hass=hass, data={**data, "entry_id": "entry_b"}))
+
+    mock_import.assert_awaited_once()

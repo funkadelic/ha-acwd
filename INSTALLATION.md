@@ -229,6 +229,13 @@ Imports resume right away, filling in yesterday's hours and the hours ACWD has r
 
 The integration checks for new data every hour, so each ACWD batch is imported within an hour of its release and yesterday's complete data is usually in by 8 AM.
 
+## Removing the Integration
+
+1. Go to **Settings → Devices & Services → ACWD Water Usage**, open the three-dot menu on the entry and select **Delete**. This removes its sensors and device. To remove only one of several ACWD accounts, stop here
+2. To uninstall the files, first delete every ACWD entry as in step 1. The Marketplace will not uninstall while an entry remains, and a remaining entry fails to load once the files are gone. Then open the Marketplace or HACS, find **ACWD Water Usage** and uninstall it, and restart Home Assistant. For a manual install, delete `custom_components/acwd` and restart
+
+The imported usage statistics (hourly, 15-minute and daily) and the cost history stay in Home Assistant's long-term statistics after removal.
+
 ## Support
 
 For issues, please open a GitHub issue at:

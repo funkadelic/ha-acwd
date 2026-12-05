@@ -80,6 +80,7 @@ See [INSTALLATION.md](INSTALLATION.md) for complete setup instructions including
 - Energy Dashboard configuration
 - Hourly data import (automatic & manual)
 - Troubleshooting
+- Removing the integration
 
 ## Key Features
 
