@@ -924,10 +924,13 @@ def _make_stub_coordinator(client=None):
         _last_hourly_import_date=None,
         _yesterday_done=None,
         client_lock=asyncio.Lock(),
+        _session_started=None,
+        _session_confirmed=None,
     )
     for name in (
         "_async_update_data",
         "async_session",
+        "_async_probe",
         "_async_persist_session",
         "_import_today_hourly_data",
         "_import_yesterday_complete_data",
@@ -1195,8 +1198,8 @@ class TestCoordinatorAsyncUpdateData:
         with pytest.raises(UpdateFailed, match=r"needs to be migrated on portal\.acwd\.org"):
             await coord._async_update_data()
 
-    async def test_persist_writes_changed_cookies(self):
-        """Changed cookies are written to the entry alongside the existing data."""
+    async def test_persist_writes_changed_cookies(self, freezer):
+        """A login writes its cookies and start time to the entry alongside the existing data."""
         coord = self._ready(self._make_coordinator())
         coord.client.login.return_value = True
         coord.client.session_cookies = {"ASP.NET_SessionId": "new"}
@@ -1205,15 +1208,20 @@ class TestCoordinatorAsyncUpdateData:
 
         coord.hass.config_entries.async_update_entry.assert_called_once_with(
             coord.entry,
-            data={"username": "test_user", "password": "test_pass", "session_cookies": {"ASP.NET_SessionId": "new"}},
+            data={
+                "username": "test_user",
+                "password": "test_pass",
+                "session_cookies": {"ASP.NET_SessionId": "new"},
+                "session_started": dt_util.utcnow().timestamp(),
+            },
         )
 
     async def test_persist_skips_unchanged_cookies(self):
-        """Cookies equal to the stored ones cause no write."""
-        coord = self._ready(self._make_coordinator())
-        coord.client.login.return_value = True
+        """A still-valid session with unchanged cookies causes no write."""
+        coord = self._ready(self._make_coordinator(), logged_in=True, session_valid=Mock(return_value=True))
         coord.client.session_cookies = {"ASP.NET_SessionId": "same"}
-        coord.entry.data = {**coord.entry.data, "session_cookies": {"ASP.NET_SessionId": "same"}}
+        coord._session_started = 1000.0
+        coord.entry.data = {**coord.entry.data, "session_cookies": {"ASP.NET_SessionId": "same"}, "session_started": 1000.0}
 
         await coord._async_update_data()
 

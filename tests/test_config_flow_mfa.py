@@ -10,6 +10,7 @@ import pytest
 import requests
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.acwd.acwd_api import AccountMigrationRequired, ACWDClient, InvalidCredentials, MfaRequired, SessionExpired
@@ -85,7 +86,7 @@ def _unchallenged_client(**overrides):
     return _fake_client(login=MagicMock(return_value=True), **overrides)
 
 
-async def test_setup_unchallenged_creates_entry_from_one_submit(hass, mock_setup_entry):
+async def test_setup_unchallenged_creates_entry_from_one_submit(hass, mock_setup_entry, freezer):
     """An unchallenged login creates the entry from the user step and keeps the session."""
     client = _unchallenged_client()
 
@@ -96,7 +97,7 @@ async def test_setup_unchallenged_creates_entry_from_one_submit(hass, mock_setup
     client_cls.assert_called_once_with(USER_INPUT["username"], USER_INPUT["password"])
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == "ACWD - Test User"
-    assert result["data"] == {**USER_INPUT, "session_cookies": COOKIES}
+    assert result["data"] == {**USER_INPUT, "session_cookies": COOKIES, "session_started": dt_util.utcnow().timestamp()}
     assert result["result"].unique_id == "12345"
     client.logout.assert_not_called()
     client.send_code.assert_not_called()
@@ -121,7 +122,7 @@ async def test_setup_unchallenged_already_configured_aborts(hass):
     assert result["reason"] == "already_configured"
 
 
-async def test_setup_challenged_end_to_end(hass, mock_setup_entry):
+async def test_setup_challenged_end_to_end(hass, mock_setup_entry, freezer):
     """The real client goes user, channel, code and ends with an entry holding its cookies."""
     with (
         patch("requests.Session.get", side_effect=_code_login_get),
@@ -145,7 +146,7 @@ async def test_setup_challenged_end_to_end(hass, mock_setup_entry):
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == "ACWD - Water Usage"
     assert result["result"].unique_id == "12345"
-    assert result["data"] == {**USER_INPUT, "session_cookies": COOKIES}
+    assert result["data"] == {**USER_INPUT, "session_cookies": COOKIES, "session_started": dt_util.utcnow().timestamp()}
     send = next(c for c in post.call_args_list if c.args[0].endswith("CreateTwoFactorAuthenticationToken"))
     assert send.kwargs["json"]["authenticationType"] == MFA_CHANNEL_EMAIL
     await hass.async_block_till_done()
@@ -329,7 +330,7 @@ async def test_setup_form_placeholders_match_strings(hass):
         assert set(result["description_placeholders"]) == used
 
 
-async def test_reauth_challenged_end_to_end(hass, mock_setup_entry):
+async def test_reauth_challenged_end_to_end(hass, mock_setup_entry, freezer):
     """Reauth walks confirm, channel and code, then saves new cookies on the same entry."""
     entry = MockConfigEntry(
         domain=DOMAIN,
@@ -359,7 +360,7 @@ async def test_reauth_challenged_end_to_end(hass, mock_setup_entry):
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reauth_successful"
-    assert entry.data == {**USER_INPUT, "session_cookies": new_cookies}
+    assert entry.data == {**USER_INPUT, "session_cookies": new_cookies, "session_started": dt_util.utcnow().timestamp()}
     assert entry.unique_id == "12345"
     send = next(c for c in post.call_args_list if c.args[0].endswith("CreateTwoFactorAuthenticationToken"))
     assert send.kwargs["json"]["authenticationType"] == MFA_CHANNEL_SMS

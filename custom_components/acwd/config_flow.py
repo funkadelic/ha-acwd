@@ -14,12 +14,14 @@ from homeassistant.const import CONF_CODE, CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import callback
 from homeassistant.data_entry_flow import FlowResult
 from homeassistant.helpers.selector import SelectSelector, SelectSelectorConfig, SelectSelectorMode
+from homeassistant.util import dt as dt_util
 
 from .acwd_api import AccountMigrationRequired, ACWDClient, InvalidCredentials, MfaRequired, SessionExpired
 from .const import (
     CONF_CHANNEL,
     CONF_RATE_PER_UNIT,
     CONF_SESSION_COOKIES,
+    CONF_SESSION_STARTED,
     DEFAULT_RATE_PER_UNIT,
     DOMAIN,
     MFA_CHANNEL_MASKED_ATTR,
@@ -229,6 +231,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         """Create or update the entry from the logged-in client, keeping its session."""
         account = self._client.user_info.get("AccountNumber")
         cookies = self._client.session_cookies
+        session = {CONF_SESSION_COOKIES: cookies, CONF_SESSION_STARTED: dt_util.utcnow().timestamp()}
         if not account:
             return self._async_show_start("cannot_connect")
         await self.async_set_unique_id(str(account))
@@ -236,13 +239,13 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             self._abort_if_unique_id_mismatch()
             return self.async_update_reload_and_abort(
                 self._get_reauth_entry(),
-                data_updates={CONF_PASSWORD: self._credentials[CONF_PASSWORD], CONF_SESSION_COOKIES: cookies},
+                data_updates={CONF_PASSWORD: self._credentials[CONF_PASSWORD], **session},
             )
         self._abort_if_unique_id_configured()
         name = self._client.user_info.get("Name") or "Water Usage"
         return self.async_create_entry(
             title=f"ACWD - {name}",
-            data={**self._credentials, CONF_SESSION_COOKIES: cookies},
+            data={**self._credentials, **session},
         )
 
 
