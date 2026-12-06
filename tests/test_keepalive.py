@@ -8,7 +8,7 @@ import pytest
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
 
-from custom_components.acwd import KEEPALIVE_MINUTES, KEEPALIVE_RETRY_MINUTES, ACWDDataUpdateCoordinator, async_setup_entry
+from custom_components.acwd import KEEPALIVE_MINUTES, KEEPALIVE_RETRY_MINUTES, ACWDDataUpdateCoordinator, _ago, async_setup_entry
 from custom_components.acwd.const import DOMAIN
 
 
@@ -191,3 +191,9 @@ class TestKeepalive:
 
         coord.async_schedule_keepalive.assert_called_once()
         entry.async_on_unload.assert_called_once_with(coord.async_cancel_keepalive)
+
+
+@pytest.mark.parametrize(("elapsed", "text"), [(-30, "0:00:00"), (90061, "1 day, 1:01:01")])
+def test_ago_clamps_and_shows_days(elapsed, text):
+    """A start in the future reads as zero; ages past a day include the days."""
+    assert _ago(1000.0, 1000.0 + elapsed) == text

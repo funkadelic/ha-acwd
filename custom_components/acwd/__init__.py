@@ -302,8 +302,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 
 def _ago(then: float | None, now: float) -> str:
-    """Elapsed time as H:MM:SS, or "unknown" when the start was never recorded."""
-    return "unknown" if then is None else str(timedelta(seconds=round(now - then)))
+    """Elapsed time as [D day(s), ]H:MM:SS, never negative, or "unknown" when the start was never recorded."""
+    return "unknown" if then is None else str(timedelta(seconds=max(0, round(now - then))))
 
 
 class ACWDDataUpdateCoordinator(DataUpdateCoordinator):
