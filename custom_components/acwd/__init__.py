@@ -319,7 +319,7 @@ class ACWDDataUpdateCoordinator(DataUpdateCoordinator):
         self._cancel_keepalive = None
         self._keepalive_retrying = False
         self._session_started = entry.data.get(CONF_SESSION_STARTED)
-        self._session_confirmed = None  # last time a probe found the session alive
+        self._session_confirmed = self._session_started  # last time the session was known alive
 
         super().__init__(
             hass,

@@ -154,6 +154,19 @@ class TestKeepalive:
 
         assert "Portal session expired; started 3:30:00 ago, last confirmed alive 0:15:00 ago" in caplog.text
 
+    async def test_restored_session_counts_alive_from_login(self, hass, caplog):
+        """Before any probe, a restored session was last known alive when it logged in."""
+        started = dt_util.utcnow() - timedelta(hours=2)
+        coordinator = _coordinator(hass, session_started=started.timestamp())
+        coordinator.client.session_valid.return_value = False
+
+        with caplog.at_level(logging.INFO, logger="custom_components.acwd"):
+            coordinator.async_schedule_keepalive()
+            await _fire_after(hass, 21)
+            coordinator.async_cancel_keepalive()
+
+        assert "Portal session expired; started 2:00:00 ago, last confirmed alive 2:00:00 ago" in caplog.text
+
     async def test_expiry_with_no_recorded_times(self, hass, caplog):
         """A session whose start was never saved logs its age as unknown."""
         coordinator = _coordinator(hass)

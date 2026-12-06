@@ -1241,6 +1241,21 @@ class TestCoordinatorAsyncUpdateData:
         assert "Portal session expired; started 2:00:00 ago, last confirmed alive 0:10:00 ago" in caplog.text
         assert coord._session_started == coord._session_confirmed == dt_util.utcnow().timestamp()
 
+    async def test_persist_writes_new_login_time_with_same_cookies(self, freezer):
+        """A fresh login that gets the stored cookies back still saves its start time."""
+        coord = self._ready(self._make_coordinator())
+        coord.client.login.return_value = True
+        coord.client.session_cookies = {"ASP.NET_SessionId": "same"}
+        coord._session_started = 1000.0
+        coord.entry.data = {**coord.entry.data, "session_cookies": {"ASP.NET_SessionId": "same"}, "session_started": 1000.0}
+
+        await coord._async_update_data()
+
+        coord.hass.config_entries.async_update_entry.assert_called_once()
+        assert coord.hass.config_entries.async_update_entry.call_args.kwargs["data"]["session_started"] == (
+            dt_util.utcnow().timestamp()
+        )
+
     async def test_persist_runs_when_poll_body_raises(self):
         """Cookies refreshed by a login are still saved when the poll body fails."""
 
