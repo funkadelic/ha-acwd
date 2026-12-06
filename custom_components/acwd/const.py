@@ -8,6 +8,7 @@ CONF_ACCOUNT_NUMBER = "account_number"
 CONF_CHANNEL = "channel"
 CONF_RATE_PER_UNIT = "rate_per_unit"
 CONF_SESSION_COOKIES = "session_cookies"
+CONF_SESSION_STARTED = "session_started"  # epoch seconds of the login behind the saved cookies
 
 # -- Portal Session --------------------------------------------------------
 # Cookie names the portal sets; add a name here if a live login shows another auth cookie.

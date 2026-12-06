@@ -8,14 +8,14 @@ import pytest
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
 
-from custom_components.acwd import KEEPALIVE_MINUTES, KEEPALIVE_RETRY_MINUTES, ACWDDataUpdateCoordinator, async_setup_entry
+from custom_components.acwd import KEEPALIVE_MINUTES, KEEPALIVE_RETRY_MINUTES, ACWDDataUpdateCoordinator, _ago, async_setup_entry
 from custom_components.acwd.const import DOMAIN
 
 
-def _coordinator(hass, logged_in=True):
+def _coordinator(hass, logged_in=True, **data):
     client = MagicMock()
     client.logged_in = logged_in
-    entry = MockConfigEntry(domain=DOMAIN, data={"username": "u", "password": "p"})  # NOSONAR
+    entry = MockConfigEntry(domain=DOMAIN, data={"username": "u", "password": "p", **data})  # NOSONAR
     return ACWDDataUpdateCoordinator(hass, client, entry)
 
 
@@ -135,6 +135,50 @@ class TestKeepalive:
         coordinator.client.login.assert_not_called()
         coordinator.async_cancel_keepalive()
 
+    async def test_expiry_logs_session_age(self, hass, freezer, caplog):
+        """An expired session logs how long ago it started and was last seen alive."""
+        started = dt_util.utcnow() - timedelta(hours=3)
+        coordinator = _coordinator(hass, session_started=started.timestamp())
+        coordinator.client.session_valid.side_effect = [True, False]
+
+        with (
+            caplog.at_level(logging.INFO, logger="custom_components.acwd"),
+            patch("custom_components.acwd._RANDOM.uniform", return_value=15),
+        ):
+            coordinator.async_schedule_keepalive()
+            for _ in range(2):
+                freezer.tick(timedelta(minutes=15))
+                async_fire_time_changed(hass)
+                await hass.async_block_till_done()
+            coordinator.async_cancel_keepalive()
+
+        assert "Portal session expired; started 3:30:00 ago, last confirmed alive 0:15:00 ago" in caplog.text
+
+    async def test_restored_session_counts_alive_from_login(self, hass, caplog):
+        """Before any probe, a restored session was last known alive when it logged in."""
+        started = dt_util.utcnow() - timedelta(hours=2)
+        coordinator = _coordinator(hass, session_started=started.timestamp())
+        coordinator.client.session_valid.return_value = False
+
+        with caplog.at_level(logging.INFO, logger="custom_components.acwd"):
+            coordinator.async_schedule_keepalive()
+            await _fire_after(hass, 21)
+            coordinator.async_cancel_keepalive()
+
+        assert "Portal session expired; started 2:00:00 ago, last confirmed alive 2:00:00 ago" in caplog.text
+
+    async def test_expiry_with_no_recorded_times(self, hass, caplog):
+        """A session whose start was never saved logs its age as unknown."""
+        coordinator = _coordinator(hass)
+        coordinator.client.session_valid.return_value = False
+
+        with caplog.at_level(logging.INFO, logger="custom_components.acwd"):
+            coordinator.async_schedule_keepalive()
+            await _fire_after(hass, 21)
+            coordinator.async_cancel_keepalive()
+
+        assert "Portal session expired; started unknown ago, last confirmed alive unknown ago" in caplog.text
+
     async def test_cancel_stops_it_and_is_safe_twice(self, hass):
         """Cancelled keepalives never fire; cancelling again does nothing."""
         coordinator = _coordinator(hass)
@@ -160,3 +204,9 @@ class TestKeepalive:
 
         coord.async_schedule_keepalive.assert_called_once()
         entry.async_on_unload.assert_called_once_with(coord.async_cancel_keepalive)
+
+
+@pytest.mark.parametrize(("elapsed", "text"), [(-30, "0:00:00"), (90061, "1 day, 1:01:01")])
+def test_ago_clamps_and_shows_days(elapsed, text):
+    """A start in the future reads as zero; ages past a day include the days."""
+    assert _ago(1000.0, 1000.0 + elapsed) == text

@@ -23,7 +23,14 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from homeassistant.util import dt as dt_util
 
 from .acwd_api import AccountMigrationRequired, ACWDClient, InvalidCredentials, MfaRequired
-from .const import CONF_RATE_PER_UNIT, CONF_SESSION_COOKIES, DATE_FORMAT_SLASH_MDY, DEFAULT_RATE_PER_UNIT, DOMAIN
+from .const import (
+    CONF_RATE_PER_UNIT,
+    CONF_SESSION_COOKIES,
+    CONF_SESSION_STARTED,
+    DATE_FORMAT_SLASH_MDY,
+    DEFAULT_RATE_PER_UNIT,
+    DOMAIN,
+)
 from .helpers import local_midnight
 from .statistics import (
     async_import_daily_statistics,
@@ -294,6 +301,11 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     return unload_ok
 
 
+def _ago(then: float | None, now: float) -> str:
+    """Elapsed time as [D day(s), ]H:MM:SS, never negative, or "unknown" when the start was never recorded."""
+    return "unknown" if then is None else str(timedelta(seconds=max(0, round(now - then))))
+
+
 class ACWDDataUpdateCoordinator(DataUpdateCoordinator):
     """Class to manage fetching ACWD data."""
 
@@ -306,6 +318,8 @@ class ACWDDataUpdateCoordinator(DataUpdateCoordinator):
         self.client_lock = asyncio.Lock()
         self._cancel_keepalive = None
         self._keepalive_retrying = False
+        self._session_started = entry.data.get(CONF_SESSION_STARTED)
+        self._session_confirmed = self._session_started  # last time the session was known alive
 
         super().__init__(
             hass,
@@ -318,9 +332,11 @@ class ACWDDataUpdateCoordinator(DataUpdateCoordinator):
     async def async_session(self) -> AsyncIterator[ACWDClient]:
         """Yield the shared client under the lock, logging in only when the session is missing or expired."""
         async with self.client_lock:
-            alive = self.client.logged_in and await _async_client_job(self.hass, self.client.session_valid)
-            if not alive and not await _async_client_job(self.hass, self.client.login):
-                raise UpdateFailed(ERROR_LOGIN_FAILED)
+            alive = self.client.logged_in and await self._async_probe()
+            if not alive:
+                if not await _async_client_job(self.hass, self.client.login):
+                    raise UpdateFailed(ERROR_LOGIN_FAILED)
+                self._session_started = self._session_confirmed = dt_util.utcnow().timestamp()
             # Persist only a confirmed session, and keep it even if the work below fails.
             try:
                 yield self.client
@@ -348,7 +364,7 @@ class ACWDDataUpdateCoordinator(DataUpdateCoordinator):
             return
         async with self.client_lock:
             try:
-                alive = await _async_client_job(self.hass, self.client.session_valid)
+                alive = await self._async_probe()
             except Exception as err:  # the next poll reports real failures
                 _LOGGER.debug("Session keepalive failed: %s", err)
                 # Retry once soon, so one failed probe does not leave the session idle past the portal's cutoff.
@@ -361,12 +377,26 @@ class ACWDDataUpdateCoordinator(DataUpdateCoordinator):
                 # Stop probing a dead session; the next poll logs in without probing it again.
                 self.client.logged_in = False
 
+    async def _async_probe(self) -> bool:
+        """Probe the session; on expiry, log its age and when it was last seen alive."""
+        alive = await _async_client_job(self.hass, self.client.session_valid)
+        now = dt_util.utcnow().timestamp()
+        if alive:
+            self._session_confirmed = now
+        else:
+            _LOGGER.info(
+                "Portal session expired; started %s ago, last confirmed alive %s ago",
+                _ago(self._session_started, now),
+                _ago(self._session_confirmed, now),
+            )
+        return alive
+
     @callback
     def _async_persist_session(self) -> None:
-        """Save the session cookies to the config entry when they changed."""
-        cookies = self.client.session_cookies
-        if cookies != self.entry.data.get(CONF_SESSION_COOKIES):
-            self.hass.config_entries.async_update_entry(self.entry, data={**self.entry.data, CONF_SESSION_COOKIES: cookies})
+        """Save the session cookies and login time to the config entry when they changed."""
+        session = {CONF_SESSION_COOKIES: self.client.session_cookies, CONF_SESSION_STARTED: self._session_started}
+        if any(self.entry.data.get(key) != value for key, value in session.items()):
+            self.hass.config_entries.async_update_entry(self.entry, data={**self.entry.data, **session})
 
     async def _async_update_data(self) -> dict:
         """Fetch data from ACWD, reusing the shared portal session.
