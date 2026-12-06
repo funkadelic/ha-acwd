@@ -6,6 +6,7 @@ implemented in Phase 2 Plan 02.
 
 import asyncio
 import datetime
+import logging
 import threading
 from unittest.mock import AsyncMock, MagicMock, Mock, call, patch
 
@@ -1226,6 +1227,19 @@ class TestCoordinatorAsyncUpdateData:
         await coord._async_update_data()
 
         coord.hass.config_entries.async_update_entry.assert_not_called()
+
+    async def test_expired_session_logs_age_and_restarts_the_clock(self, freezer, caplog):
+        """A poll that finds the session dead logs its age, and the new login resets both times."""
+        coord = self._ready(self._make_coordinator(), logged_in=True, session_valid=Mock(return_value=False))
+        coord.client.login.return_value = True
+        coord._session_started = dt_util.utcnow().timestamp() - 7200
+        coord._session_confirmed = dt_util.utcnow().timestamp() - 600
+
+        with caplog.at_level(logging.INFO, logger="custom_components.acwd"):
+            await coord._async_update_data()
+
+        assert "Portal session expired; started 2:00:00 ago, last confirmed alive 0:10:00 ago" in caplog.text
+        assert coord._session_started == coord._session_confirmed == dt_util.utcnow().timestamp()
 
     async def test_persist_runs_when_poll_body_raises(self):
         """Cookies refreshed by a login are still saved when the poll body fails."""

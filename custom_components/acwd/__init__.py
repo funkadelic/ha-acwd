@@ -336,7 +336,7 @@ class ACWDDataUpdateCoordinator(DataUpdateCoordinator):
             if not alive:
                 if not await _async_client_job(self.hass, self.client.login):
                     raise UpdateFailed(ERROR_LOGIN_FAILED)
-                self._session_started = dt_util.utcnow().timestamp()
+                self._session_started = self._session_confirmed = dt_util.utcnow().timestamp()
             # Persist only a confirmed session, and keep it even if the work below fails.
             try:
                 yield self.client
