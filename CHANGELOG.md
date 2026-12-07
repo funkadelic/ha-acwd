@@ -5,6 +5,36 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.0](https://github.com/funkadelic/ha-acwd/compare/v1.3.1...v1.4.0) (2026-12-06)
+
+### What's new
+
+In our testing since ACWD added verification codes, a sign-in has lasted anywhere from about 3 hours to almost a full day before ACWD asked for a new code: roughly 3, 6, 22 and 23 hours so far. The endings didn't fall at a set time of day or after a set length of time, so for now expect to enter a code about once a day, sometimes more often. We'll keep looking for ways to make those sign-ins last longer on the integration's side. The new logging below is the first step, since it shows exactly when each one ended.
+
+* If ACWD's portal is down or returns an error when you sign in, as opposed to your sign-in expiring, setup and re-authentication now show a connection error instead of asking for your password again.
+* If ACWD says your account needs to be migrated, setup now tells you to finish that at portal.acwd.org first.
+* When your ACWD sign-in expires, the integration now logs how long it lasted and when it last worked. If you're asked for a new verification code more often than you expect, include those lines when you open an issue. They appear only when the integration's log level is info or lower.
+
+
+### Added
+
+* log how long the portal session lasted when it expires ([#168](https://github.com/funkadelic/ha-acwd/issues/168)) ([2632169](https://github.com/funkadelic/ha-acwd/commit/26321695fed8b03edb13c11ad49c903619da8187))
+
+
+### Fixed
+
+* stop asking for the password when the ACWD portal is down ([#164](https://github.com/funkadelic/ha-acwd/issues/164)) ([e0af89c](https://github.com/funkadelic/ha-acwd/commit/e0af89c23f6b8cbd78c69f9de2e71bb4e8ccd729))
+
+
+### Changed
+
+* update mutmut requirement from &lt;4,&gt;=3.8.1 to &gt;=3.9.0,&lt;4 ([#167](https://github.com/funkadelic/ha-acwd/issues/167)) ([8fdc0a8](https://github.com/funkadelic/ha-acwd/commit/8fdc0a8665d346b402943783b4638bd92c6dcc16))
+
+
+### Testing
+
+* wait for reauth reloads before the setup patch is removed ([#166](https://github.com/funkadelic/ha-acwd/issues/166)) ([25b0505](https://github.com/funkadelic/ha-acwd/commit/25b0505a97f23e0afe1428c6acf6220d2153afe3))
+
 ## [1.3.1](https://github.com/funkadelic/ha-acwd/compare/v1.3.0...v1.3.1) (2026-12-04)
 
 
