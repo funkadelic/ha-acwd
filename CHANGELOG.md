@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.4.0](https://github.com/funkadelic/ha-acwd/compare/v1.3.1...v1.4.0) (2026-12-06)
 
+### What's new
+
+In our testing since ACWD added verification codes, a sign-in has lasted anywhere from about 3 hours to almost a full day before ACWD asked for a new code: roughly 3, 6, 22 and 23 hours so far. The endings didn't fall at a set time of day or after a set length of time, so for now expect to enter a code about once a day, sometimes more often. We'll keep looking for ways to make those sign-ins last longer on the integration's side. The new logging below is the first step, since it shows exactly when each one ended.
+
+* If ACWD's portal is down or returns an error when you sign in, as opposed to your sign-in expiring, setup and re-authentication now show a connection error instead of asking for your password again.
+* If ACWD says your account needs to be migrated, setup now tells you to finish that at portal.acwd.org first.
+* When your ACWD sign-in expires, the integration now logs how long it lasted and when it last worked. If you're asked for a new verification code more often than you expect, include those lines when you open an issue. They appear only when the integration's log level is info or lower.
+
 
 ### Added
 
