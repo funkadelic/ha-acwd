@@ -13,7 +13,7 @@ import requests
 import voluptuous as vol
 from homeassistant.components.recorder import get_instance
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CONF_PASSWORD, CONF_USERNAME, Platform
+from homeassistant.const import CONF_PASSWORD, CONF_USERNAME, EVENT_HOMEASSISTANT_STOP, Platform
 from homeassistant.core import CoreState, HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
@@ -25,6 +25,7 @@ from homeassistant.util import dt as dt_util
 from .acwd_api import AccountMigrationRequired, ACWDClient, InvalidCredentials, MfaRequired
 from .const import (
     CONF_RATE_PER_UNIT,
+    CONF_SESSION_CONFIRMED,
     CONF_SESSION_COOKIES,
     CONF_SESSION_STARTED,
     DATE_FORMAT_SLASH_MDY,
@@ -280,6 +281,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hass.data[DOMAIN][entry.entry_id] = coordinator
     coordinator.async_schedule_keepalive()
     entry.async_on_unload(coordinator.async_cancel_keepalive)
+    entry.async_on_unload(hass.bus.async_listen(EVENT_HOMEASSISTANT_STOP, coordinator.async_save_confirmed))
 
     # Set up platforms
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
@@ -319,7 +321,9 @@ class ACWDDataUpdateCoordinator(DataUpdateCoordinator):
         self._cancel_keepalive = None
         self._keepalive_retrying = False
         self._session_started = entry.data.get(CONF_SESSION_STARTED)
-        self._session_confirmed = self._session_started  # last time the session was known alive
+        # Last time the session was known alive: a later login supersedes a confirmation saved for an older session.
+        known = [t for t in (self._session_started, entry.data.get(CONF_SESSION_CONFIRMED)) if t is not None]
+        self._session_confirmed = max(known, default=None)
 
         super().__init__(
             hass,
@@ -397,6 +401,13 @@ class ACWDDataUpdateCoordinator(DataUpdateCoordinator):
         session = {CONF_SESSION_COOKIES: self.client.session_cookies, CONF_SESSION_STARTED: self._session_started}
         if any(self.entry.data.get(key) != value for key, value in session.items()):
             self.hass.config_entries.async_update_entry(self.entry, data={**self.entry.data, **session})
+
+    @callback
+    def async_save_confirmed(self, _event=None) -> None:
+        """Save when the session was last seen alive, so a restart does not lose it."""
+        if self.entry.data.get(CONF_SESSION_CONFIRMED) != self._session_confirmed:
+            data = {**self.entry.data, CONF_SESSION_CONFIRMED: self._session_confirmed}
+            self.hass.config_entries.async_update_entry(self.entry, data=data)
 
     async def _async_update_data(self) -> dict:
         """Fetch data from ACWD, reusing the shared portal session.

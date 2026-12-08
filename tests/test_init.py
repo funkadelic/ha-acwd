@@ -1829,7 +1829,7 @@ class TestACWDDataUpdateCoordinatorInit:
 
         hass = _make_mock_hass()
         client = MagicMock()
-        entry = MagicMock()
+        entry = MagicMock(data={})
 
         with patch(
             "homeassistant.helpers.update_coordinator.DataUpdateCoordinator.__init__", return_value=None
