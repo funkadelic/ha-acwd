@@ -5,6 +5,7 @@ from datetime import timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
 
@@ -167,6 +168,34 @@ class TestKeepalive:
 
         assert "Portal session expired; started 2:00:00 ago, last confirmed alive 2:00:00 ago" in caplog.text
 
+    @pytest.mark.parametrize(("confirmed_hours_ago", "logged"), [(0.25, "0:15:00"), (5, "3:00:00"), (None, "3:00:00")])
+    async def test_restored_confirmation_survives_restart(self, hass, caplog, confirmed_hours_ago, logged):
+        """A saved last-alive time is used, unless it predates the saved login."""
+        now = dt_util.utcnow()
+        data = {"session_started": (now - timedelta(hours=3)).timestamp()}
+        if confirmed_hours_ago is not None:
+            data["session_confirmed"] = (now - timedelta(hours=confirmed_hours_ago)).timestamp()
+        coordinator = _coordinator(hass, **data)
+        coordinator.client.session_valid.return_value = False
+
+        with caplog.at_level(logging.INFO, logger="custom_components.acwd"):
+            coordinator.async_schedule_keepalive()
+            await _fire_after(hass, 21)
+            coordinator.async_cancel_keepalive()
+
+        assert f"last confirmed alive {logged} ago" in caplog.text
+
+    async def test_save_confirmed_writes_only_changes(self, hass):
+        """Stopping saves the last-alive time once; an unchanged time is not rewritten."""
+        coordinator = _coordinator(hass, session_started=1000.0)
+        coordinator.entry.add_to_hass(hass)
+        coordinator._session_confirmed = 2000.0
+        with patch.object(hass.config_entries, "async_update_entry", wraps=hass.config_entries.async_update_entry) as update:
+            coordinator.async_save_confirmed()
+            coordinator.async_save_confirmed()
+        update.assert_called_once()
+        assert coordinator.entry.data["session_confirmed"] == 2000.0
+
     async def test_expiry_with_no_recorded_times(self, hass, caplog):
         """A session whose start was never saved logs its age as unknown."""
         coordinator = _coordinator(hass)
@@ -190,7 +219,7 @@ class TestKeepalive:
         coordinator.client.session_valid.assert_not_called()
 
     async def test_setup_starts_keepalive_and_unload_cancels_it(self, hass):
-        """Setup schedules the keepalive and registers its cancel for unload."""
+        """Setup schedules the keepalive and a stop-time save, and unload removes both."""
         entry = MagicMock()
         entry.data = {"username": "u", "password": "p"}  # NOSONAR
         with (
@@ -200,10 +229,15 @@ class TestKeepalive:
         ):
             coord = coord_cls.return_value
             coord.async_config_entry_first_refresh = AsyncMock()
+            before = hass.bus.async_listeners().get(EVENT_HOMEASSISTANT_STOP, 0)
             await async_setup_entry(hass, entry)
 
         coord.async_schedule_keepalive.assert_called_once()
-        entry.async_on_unload.assert_called_once_with(coord.async_cancel_keepalive)
+        assert hass.bus.async_listeners()[EVENT_HOMEASSISTANT_STOP] == before + 1
+        cancel, stop_listener = (c.args[0] for c in entry.async_on_unload.call_args_list)
+        assert cancel is coord.async_cancel_keepalive
+        stop_listener()
+        assert hass.bus.async_listeners().get(EVENT_HOMEASSISTANT_STOP, 0) == before
 
 
 @pytest.mark.parametrize(("elapsed", "text"), [(-30, "0:00:00"), (90061, "1 day, 1:01:01")])

@@ -9,6 +9,7 @@ CONF_CHANNEL = "channel"
 CONF_RATE_PER_UNIT = "rate_per_unit"
 CONF_SESSION_COOKIES = "session_cookies"
 CONF_SESSION_STARTED = "session_started"  # epoch seconds of the login behind the saved cookies
+CONF_SESSION_CONFIRMED = "session_confirmed"  # epoch seconds the saved session was last seen alive
 
 # -- Portal Session --------------------------------------------------------
 # Cookie names the portal sets; add a name here if a live login shows another auth cookie.
