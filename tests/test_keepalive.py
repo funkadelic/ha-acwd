@@ -236,8 +236,12 @@ class TestKeepalive:
         assert hass.bus.async_listeners()[EVENT_HOMEASSISTANT_STOP] == before + 1
         cancel, stop_listener = (c.args[0] for c in entry.async_on_unload.call_args_list)
         assert cancel is coord.async_cancel_keepalive
+        hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+        await hass.async_block_till_done()
+        coord.async_save_confirmed.assert_called_once()
+        remaining = hass.bus.async_listeners()[EVENT_HOMEASSISTANT_STOP]  # firing drops HA's one-shot listeners
         stop_listener()
-        assert hass.bus.async_listeners().get(EVENT_HOMEASSISTANT_STOP, 0) == before
+        assert hass.bus.async_listeners().get(EVENT_HOMEASSISTANT_STOP, 0) == remaining - 1
 
 
 @pytest.mark.parametrize(("elapsed", "text"), [(-30, "0:00:00"), (90061, "1 day, 1:01:01")])
