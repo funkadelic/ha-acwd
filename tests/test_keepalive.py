@@ -9,8 +9,9 @@ from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
 
-from custom_components.acwd import KEEPALIVE_MINUTES, KEEPALIVE_RETRY_MINUTES, ACWDDataUpdateCoordinator, _ago, async_setup_entry
+from custom_components.acwd import async_setup_entry
 from custom_components.acwd.const import DOMAIN
+from custom_components.acwd.coordinator import KEEPALIVE_MINUTES, KEEPALIVE_RETRY_MINUTES, ACWDDataUpdateCoordinator, _ago
 
 
 def _coordinator(hass, logged_in=True, **data):
@@ -33,8 +34,8 @@ class TestKeepalive:
         """Each keepalive is scheduled a random 12 to 20 minutes out."""
         coordinator = _coordinator(hass)
         with (
-            patch("custom_components.acwd.async_call_later") as call_later,
-            patch("custom_components.acwd._RANDOM.uniform", side_effect=[12.0, 19.5]) as uniform,
+            patch("custom_components.acwd.coordinator.async_call_later") as call_later,
+            patch("custom_components.acwd.coordinator._RANDOM.uniform", side_effect=[12.0, 19.5]) as uniform,
         ):
             coordinator.async_schedule_keepalive()
             coordinator.async_schedule_keepalive()
@@ -93,7 +94,7 @@ class TestKeepalive:
 
         with (
             caplog.at_level(logging.DEBUG, logger="custom_components.acwd"),
-            patch("custom_components.acwd._RANDOM.uniform", return_value=15),
+            patch("custom_components.acwd.coordinator._RANDOM.uniform", return_value=15),
         ):
             assert KEEPALIVE_RETRY_MINUTES == 2
             coordinator.async_schedule_keepalive()
@@ -144,7 +145,7 @@ class TestKeepalive:
 
         with (
             caplog.at_level(logging.INFO, logger="custom_components.acwd"),
-            patch("custom_components.acwd._RANDOM.uniform", return_value=15),
+            patch("custom_components.acwd.coordinator._RANDOM.uniform", return_value=15),
         ):
             coordinator.async_schedule_keepalive()
             for _ in range(2):
