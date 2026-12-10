@@ -70,7 +70,7 @@
         },
         "data_description": {
           "rate_per_unit": "Price in USD per ACWD billing unit (748 gallons). The hourly cost statistic uses this rate. A new rate re-prices today's hours on the next update, and yesterday's hours when an update runs before noon or the integration starts. Older days keep the rate they were imported with. The cost excludes the bi-monthly meter service charge.",
-          "channel": "Where ACWD sends the code when the integration has to sign in again. It is saved when you pick a channel during setup or sign-in; change it here to switch."
+          "channel": "Where ACWD sends the code when the integration has to sign in again. Home Assistant saves your pick from setup or the last re-authentication; change it here to switch."
         }
       }
     },

@@ -595,7 +595,7 @@ async def test_reauth_reuses_remembered_channel(hass):
 
 
 async def test_reauth_single_offered_channel_keeps_remembered(hass):
-    """A channel sent to because it was the only one offered does not replace the remembered choice."""
+    """Sending on the only offered channel does not replace the remembered choice."""
     entry = _reauth_entry(hass)
     hass.config_entries.async_update_entry(entry, options={"channel": "email"})
     client = _fake_client(login=MagicMock(side_effect=MfaRequired(PHONE, None)))

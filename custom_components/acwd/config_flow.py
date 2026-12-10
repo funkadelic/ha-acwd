@@ -275,7 +275,7 @@ class OptionsFlow(config_entries.OptionsFlow):
 
         options = self.config_entry.options
         current = options.get(CONF_RATE_PER_UNIT, DEFAULT_RATE_PER_UNIT)
-        # No default until a channel is chosen, so an unset one keeps the reauth question.
+        # No default until a channel is chosen, so reauth keeps asking until the user picks one.
         channel = options.get(CONF_CHANNEL)
         channel_key = vol.Optional(CONF_CHANNEL, default=channel) if channel else vol.Optional(CONF_CHANNEL)
         schema = vol.Schema(
