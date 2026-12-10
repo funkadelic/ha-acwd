@@ -37,17 +37,15 @@ STEP_USER_DATA_SCHEMA = vol.Schema(
     }
 )
 
-STEP_CHANNEL_DATA_SCHEMA = vol.Schema(
-    {
-        vol.Required(CONF_CHANNEL): SelectSelector(
-            SelectSelectorConfig(
-                options=list(MFA_CHANNEL_OPTIONS),
-                translation_key=CONF_CHANNEL,
-                mode=SelectSelectorMode.LIST,
-            )
-        )
-    }
+CHANNEL_SELECTOR = SelectSelector(
+    SelectSelectorConfig(
+        options=list(MFA_CHANNEL_OPTIONS),
+        translation_key=CONF_CHANNEL,
+        mode=SelectSelectorMode.LIST,
+    )
 )
+
+STEP_CHANNEL_DATA_SCHEMA = vol.Schema({vol.Required(CONF_CHANNEL): CHANNEL_SELECTOR})
 
 STEP_CODE_DATA_SCHEMA = vol.Schema({vol.Required(CONF_CODE): str})
 
@@ -65,6 +63,8 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self._challenge: MfaRequired | None = None
         self._credentials: dict[str, str] = {}
         self._channel: str | None = None
+        self._channel_picked = False  # only a channel the user picked is remembered
+        self._remembered_tried = False
 
     @staticmethod
     @callback
@@ -93,6 +93,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self._client = None
         self._challenge = None
         self._channel = None
+        self._channel_picked = False
         if self.source == config_entries.SOURCE_REAUTH:
             return self.async_show_form(
                 step_id="reauth_confirm",
@@ -169,6 +170,12 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         offered = [key for key, attr in MFA_CHANNEL_MASKED_ATTR.items() if getattr(challenge, attr)]
         if not offered:
             return self.async_abort(reason="no_code_channel")
+        if self.source == config_entries.SOURCE_REAUTH and not self._remembered_tried:
+            # Reuse the remembered channel once; a retry asks, in case that channel stopped working.
+            remembered = self._get_reauth_entry().options.get(CONF_CHANNEL)
+            if remembered in offered:
+                self._remembered_tried = True
+                offered = [remembered]
         if len(offered) == 1:
             self._channel = offered[0]
             return await self._async_send_code()
@@ -186,6 +193,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 },
             )
         self._channel = user_input[CONF_CHANNEL]
+        self._channel_picked = True
         return await self._async_send_code()
 
     async def _async_send_code(self) -> config_entries.ConfigFlowResult:
@@ -235,22 +243,26 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         if not account:
             return self._async_show_start("cannot_connect")
         await self.async_set_unique_id(str(account))
+        channel = {CONF_CHANNEL: self._channel} if self._channel_picked else {}
         if self.source == config_entries.SOURCE_REAUTH:
             self._abort_if_unique_id_mismatch()
+            entry = self._get_reauth_entry()
             return self.async_update_reload_and_abort(
-                self._get_reauth_entry(),
+                entry,
                 data_updates={CONF_PASSWORD: self._credentials[CONF_PASSWORD], **session},
+                options={**entry.options, **channel},
             )
         self._abort_if_unique_id_configured()
         name = self._client.user_info.get("Name") or "Water Usage"
         return self.async_create_entry(
             title=f"ACWD - {name}",
             data={**self._credentials, **session},
+            options=channel,
         )
 
 
 class OptionsFlow(config_entries.OptionsFlow):
-    """Let the user set the water rate used for the cost statistic."""
+    """Let the user set the water rate and the channel reauth sends codes to."""
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> FlowResult:
         """Show and validate the rate form."""
@@ -258,12 +270,23 @@ class OptionsFlow(config_entries.OptionsFlow):
         if user_input is not None:
             rate = user_input[CONF_RATE_PER_UNIT]
             if rate > 0 and math.isfinite(rate):
-                return self.async_create_entry(data={CONF_RATE_PER_UNIT: rate})
+                return self.async_create_entry(data={**self.config_entry.options, **user_input})
             errors[CONF_RATE_PER_UNIT] = "invalid_rate"
 
-        current = self.config_entry.options.get(CONF_RATE_PER_UNIT, DEFAULT_RATE_PER_UNIT)
+        options = self.config_entry.options
+        current = options.get(CONF_RATE_PER_UNIT, DEFAULT_RATE_PER_UNIT)
+        # No default until a channel is chosen, so reauth keeps asking until the user picks one.
+        channel = options.get(CONF_CHANNEL)
+        channel_key = vol.Optional(CONF_CHANNEL, default=channel) if channel else vol.Optional(CONF_CHANNEL)
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_RATE_PER_UNIT, default=current): vol.Coerce(float),
+                channel_key: CHANNEL_SELECTOR,
+            }
+        )
+        # After an error, keep what the user entered rather than the stored values.
         return self.async_show_form(
             step_id="init",
-            data_schema=vol.Schema({vol.Required(CONF_RATE_PER_UNIT, default=current): vol.Coerce(float)}),
+            data_schema=self.add_suggested_values_to_schema(schema, user_input or {}),
             errors=errors,
         )
