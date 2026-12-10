@@ -594,8 +594,8 @@ async def test_reauth_reuses_remembered_channel(hass):
     assert entry.options == {"rate_per_unit": 7.0, "channel": "email"}
 
 
-async def test_reauth_asks_when_remembered_channel_not_offered(hass):
-    """A remembered channel the portal no longer offers falls back to the offered one."""
+async def test_reauth_single_offered_channel_keeps_remembered(hass):
+    """A channel sent to because it was the only one offered does not replace the remembered choice."""
     entry = _reauth_entry(hass)
     hass.config_entries.async_update_entry(entry, options={"channel": "email"})
     client = _fake_client(login=MagicMock(side_effect=MfaRequired(PHONE, None)))
@@ -604,7 +604,45 @@ async def test_reauth_asks_when_remembered_channel_not_offered(hass):
         result = await _submit(hass, result, {"code": "123456"})
 
     client.send_code.assert_called_once_with(MFA_CHANNEL_SMS)
-    assert entry.options == {"channel": "sms"}
+    assert entry.options == {"channel": "email"}
+
+
+async def test_reauth_retry_asks_after_remembered_channel_fails(hass):
+    """When sending on the remembered channel fails, the retry offers the channel choice."""
+    entry = _reauth_entry(hass)
+    hass.config_entries.async_update_entry(entry, options={"channel": "sms"})
+    first = _fake_client(send_code=MagicMock(return_value=False))
+    with patch(CLIENT_PATH, side_effect=[first, _fake_client()]):
+        result = await _submit(hass, await _start_reauth(hass, entry), {})
+        assert result["step_id"] == "reauth_confirm"
+        assert result["errors"] == {"base": "code_not_sent"}
+        result = await _submit(hass, result, {})
+        assert result["step_id"] == "channel"
+        result = await _submit(hass, result, {"channel": "email"})
+        await _submit(hass, result, {"code": "123456"})
+
+    first.send_code.assert_called_once_with(MFA_CHANNEL_SMS)
+    assert entry.options == {"channel": "email"}
+
+
+async def test_reauth_unchallenged_keeps_options(hass):
+    """An unchallenged reauth leaves stored options as they were."""
+    entry = _reauth_entry(hass)
+    hass.config_entries.async_update_entry(entry, options={"rate_per_unit": 7.0, "channel": "email"})
+    with patch(CLIENT_PATH, return_value=_unchallenged_client()):
+        await _submit(hass, await _start_reauth(hass, entry), {})
+
+    assert entry.options == {"rate_per_unit": 7.0, "channel": "email"}
+
+
+async def test_setup_single_offered_channel_is_not_stored(hass):
+    """A channel nobody picked is not stored as the preference."""
+    client = _fake_client(login=MagicMock(side_effect=MfaRequired(PHONE, None)))
+    with patch(CLIENT_PATH, return_value=client):
+        result = await _submit(hass, await _start(hass), USER_INPUT)
+        result = await _submit(hass, result, {"code": "123456"})
+
+    assert result["result"].options == {}
 
 
 async def test_reauth_remembers_new_choice(hass):

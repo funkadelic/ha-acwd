@@ -84,3 +84,20 @@ class TestChannelOption:
         result = await flow.async_step_init(form["data_schema"]({"channel": "email"}))
 
         assert result["data"] == {"rate_per_unit": 5.0, "channel": "email"}
+
+    async def test_save_keeps_other_options(self, mock_hass):
+        """Saving merges into the stored options instead of replacing them."""
+        flow = _make_flow(mock_hass, {"rate_per_unit": 5.0, "channel": "sms", "other": 1})
+
+        result = await flow.async_step_init({"rate_per_unit": 6.0, "channel": "email"})
+
+        assert result["data"] == {"rate_per_unit": 6.0, "channel": "email", "other": 1}
+
+    async def test_invalid_rate_keeps_entered_channel(self, mock_hass):
+        """After a rate error the form suggests the channel the user just picked."""
+        flow = _make_flow(mock_hass, {"rate_per_unit": 5.0, "channel": "sms"})
+
+        result = await flow.async_step_init({"rate_per_unit": 0, "channel": "email"})
+
+        key = next(k for k in result["data_schema"].schema if k == "channel")
+        assert key.description["suggested_value"] == "email"
