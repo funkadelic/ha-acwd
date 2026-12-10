@@ -29,7 +29,7 @@ After ACWD deployed [AMI (Advanced Metering Infrastructure) smart meters](https:
 
 1. **Install via the Marketplace or HACS** (see [INSTALLATION.md](INSTALLATION.md) for detailed instructions)
 2. **Add Integration**: the Marketplace opens the setup flow right after install; with HACS, restart Home Assistant and add it in Settings → Devices & Services
-3. **Enter your ACWD portal credentials** (saved in Home Assistant's integration settings), then the verification code ACWD sends by text or email. When ACWD asks for a new code later, ACWD sends it the same way; to switch between text and email, use **Configure** on the integration
+3. **Enter your ACWD portal credentials** (saved in Home Assistant's integration settings), then the verification code ACWD sends by text or email. When ACWD asks for a new code later, it goes to the channel you last picked, and you are asked again if sending there fails; to switch between text and email, use **Configure** on the integration
 4. **Add to Energy Dashboard** - Use the "ACWD Water Hourly Usage - Meter xxxxxxxxx" statistic for consumption and "ACWD Water Hourly Cost - Meter xxxxxxxxx" for cost (see [Water Cost](#water-cost))
 
 ## Available Entities
