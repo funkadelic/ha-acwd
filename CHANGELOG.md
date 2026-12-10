@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.5.0](https://github.com/funkadelic/ha-acwd/compare/v1.4.0...v1.5.0) (2026-12-10)
 
 
+### What's new
+
+* When ACWD asks you to sign in again, the verification code now goes straight to the text or email you picked last time, so re-authentication skips a step. If sending there fails, the integration asks you to choose again. To switch, open **Configure** on the integration. The integration still asks once, the first time you re-authenticate after upgrading.
+* INSTALLATION.md now has steps for removing the integration, including when you have more than one ACWD account.
+
+
 ### Added
 
 * remember the verification code channel when signing in again ([#172](https://github.com/funkadelic/ha-acwd/issues/172)) ([390cbc5](https://github.com/funkadelic/ha-acwd/commit/390cbc5dbe78f0da61f4edc6fd8e1f5c45c1516a))
