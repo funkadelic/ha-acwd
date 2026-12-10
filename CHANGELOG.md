@@ -5,6 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.0](https://github.com/funkadelic/ha-acwd/compare/v1.4.0...v1.5.0) (2026-12-10)
+
+
+### Added
+
+* remember the verification code channel when signing in again ([#172](https://github.com/funkadelic/ha-acwd/issues/172)) ([390cbc5](https://github.com/funkadelic/ha-acwd/commit/390cbc5dbe78f0da61f4edc6fd8e1f5c45c1516a))
+
+
+### Fixed
+
+* keep the session's last confirmed time across restarts ([#170](https://github.com/funkadelic/ha-acwd/issues/170)) ([6f270bb](https://github.com/funkadelic/ha-acwd/commit/6f270bb83eec0b0ed0d7072d9d30a1c0bd12ae3f))
+
+
+### Changed
+
+* move the coordinator and base entity into their own modules and keep them on the config entry ([#161](https://github.com/funkadelic/ha-acwd/issues/161)) ([ade9eb9](https://github.com/funkadelic/ha-acwd/commit/ade9eb96c400f2654d0fc79c6f23ec15f31bdeeb))
+* pre-commit autoupdate ([#169](https://github.com/funkadelic/ha-acwd/issues/169)) ([860cbaf](https://github.com/funkadelic/ha-acwd/commit/860cbaf1d5cbef7fb7b098eabdd5479672c4346f))
+
 ## [1.4.0](https://github.com/funkadelic/ha-acwd/compare/v1.3.1...v1.4.0) (2026-12-06)
 
 ### What's new
