@@ -560,3 +560,60 @@ async def test_reauth_form_placeholders_match_strings(hass):
     for result in (confirm, password):
         used = set(re.findall(r"{(\w+)}", steps[result["step_id"]]["description"]))
         assert set(result["description_placeholders"]) == used
+
+
+async def test_setup_saves_chosen_channel(hass):
+    """The channel picked at setup is stored as the entry's option."""
+    with patch(CLIENT_PATH, return_value=_fake_client()):
+        result = await _submit(hass, await _to_code_step(hass, "sms"), {"code": "123456"})
+
+    assert result["result"].options == {"channel": "sms"}
+
+
+async def test_setup_unchallenged_stores_no_channel(hass):
+    """No challenge means no channel option."""
+    with patch(CLIENT_PATH, return_value=_unchallenged_client()):
+        result = await _submit(hass, await _start(hass), USER_INPUT)
+
+    assert result["result"].options == {}
+
+
+async def test_reauth_reuses_remembered_channel(hass):
+    """A remembered channel skips the channel step and keeps other options."""
+    entry = _reauth_entry(hass)
+    hass.config_entries.async_update_entry(entry, options={"rate_per_unit": 7.0, "channel": "email"})
+    client = _fake_client()
+    with patch(CLIENT_PATH, return_value=client):
+        result = await _submit(hass, await _start_reauth(hass, entry), {})
+        assert result["step_id"] == "code"
+        assert result["description_placeholders"]["destination"] == EMAIL
+        result = await _submit(hass, result, {"code": "123456"})
+
+    client.send_code.assert_called_once_with(MFA_CHANNEL_EMAIL)
+    assert result["reason"] == "reauth_successful"
+    assert entry.options == {"rate_per_unit": 7.0, "channel": "email"}
+
+
+async def test_reauth_asks_when_remembered_channel_not_offered(hass):
+    """A remembered channel the portal no longer offers falls back to the offered one."""
+    entry = _reauth_entry(hass)
+    hass.config_entries.async_update_entry(entry, options={"channel": "email"})
+    client = _fake_client(login=MagicMock(side_effect=MfaRequired(PHONE, None)))
+    with patch(CLIENT_PATH, return_value=client):
+        result = await _submit(hass, await _start_reauth(hass, entry), {})
+        result = await _submit(hass, result, {"code": "123456"})
+
+    client.send_code.assert_called_once_with(MFA_CHANNEL_SMS)
+    assert entry.options == {"channel": "sms"}
+
+
+async def test_reauth_remembers_new_choice(hass):
+    """Without a remembered channel reauth asks, then stores the answer."""
+    entry = _reauth_entry(hass)
+    with patch(CLIENT_PATH, return_value=_fake_client()):
+        result = await _submit(hass, await _start_reauth(hass, entry), {})
+        assert result["step_id"] == "channel"
+        result = await _submit(hass, result, {"channel": "sms"})
+        await _submit(hass, result, {"code": "123456"})
+
+    assert entry.options == {"channel": "sms"}

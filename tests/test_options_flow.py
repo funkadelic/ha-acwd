@@ -59,3 +59,28 @@ class TestOptionsFlow:
 
         with pytest.raises(vol.Invalid):
             form["data_schema"]({"rate_per_unit": rate})
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+class TestChannelOption:
+    """Verification code channel option."""
+
+    async def test_unset_channel_stays_unset(self, mock_hass):
+        """With no channel chosen yet the form leaves it out of the saved options."""
+        flow = _make_flow(mock_hass)
+        form = await flow.async_step_init()
+
+        result = await flow.async_step_init(form["data_schema"]({"rate_per_unit": 5.0}))
+
+        assert result["data"] == {"rate_per_unit": 5.0}
+
+    async def test_stored_channel_is_default_and_can_change(self, mock_hass):
+        """The stored channel is preselected and a new choice is saved."""
+        flow = _make_flow(mock_hass, {"rate_per_unit": 5.0, "channel": "sms"})
+        form = await flow.async_step_init()
+
+        assert form["data_schema"]({})["channel"] == "sms"
+        result = await flow.async_step_init(form["data_schema"]({"channel": "email"}))
+
+        assert result["data"] == {"rate_per_unit": 5.0, "channel": "email"}
