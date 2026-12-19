@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.1](https://github.com/funkadelic/ha-acwd/compare/v1.5.0...v1.5.1) (2026-12-19)
+
+
+### Changed
+
+* group Dependabot patch updates separately ([#174](https://github.com/funkadelic/ha-acwd/issues/174)) ([d82295d](https://github.com/funkadelic/ha-acwd/commit/d82295db75ee58b7c1f210da4eccb750a8c4c22c))
+* update mutmut requirement from &lt;4,&gt;=3.9.0 to &gt;=3.10.0,&lt;4 ([#173](https://github.com/funkadelic/ha-acwd/issues/173)) ([d3ce51b](https://github.com/funkadelic/ha-acwd/commit/d3ce51bcf430722ccab36a128529c43a2055e437))
+
+
+### Documentation
+
+* add a security policy ([#176](https://github.com/funkadelic/ha-acwd/issues/176)) ([f74b4c2](https://github.com/funkadelic/ha-acwd/commit/f74b4c23fcef4666f54f7dd5cef0a1b5e0969557))
+
 ## [1.5.0](https://github.com/funkadelic/ha-acwd/compare/v1.4.0...v1.5.0) (2026-12-10)
 
 
