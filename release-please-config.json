@@ -14,6 +14,10 @@
           "type": "json",
           "path": "custom_components/acwd/manifest.json",
           "jsonpath": "$.version"
+        },
+        {
+          "type": "generic",
+          "path": "sonar-project.properties"
         }
       ],
       "changelog-sections": [
