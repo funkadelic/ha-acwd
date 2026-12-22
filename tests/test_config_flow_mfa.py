@@ -11,7 +11,7 @@ import requests
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.util import dt as dt_util
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.acwd.acwd_api import AccountMigrationRequired, ACWDClient, InvalidCredentials, MfaRequired, SessionExpired
 from custom_components.acwd.const import DOMAIN, MFA_CHANNEL_EMAIL, MFA_CHANNEL_SMS

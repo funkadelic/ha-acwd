@@ -191,7 +191,7 @@ This indicates a problem with the ACWD portal login page structure. The integrat
 
 ## Unit Tests (pytest)
 
-The integration uses [pytest-homeassistant-custom-component](https://github.com/MatthewFlamworker/pytest-homeassistant-custom-component) for testing against real Home Assistant types and fixtures. **255 tests** with **100% line and branch coverage**.
+The integration uses [pytest-homeassistant](https://pypi.org/project/pytest-homeassistant/) for testing against real Home Assistant types and fixtures. **559 tests** with **100% line and branch coverage**.
 
 ### Running Unit Tests
 
@@ -219,14 +219,22 @@ pytest tests/test_acwd_api.py -v
 
 | File | Tests | Covers |
 |------|------:|--------|
-| `test_init.py` | 70 | Coordinator, services, setup/unload, auto-import logic |
-| `test_acwd_api.py` | 53 | Login paths, get_usage_data, logout, meter discovery |
-| `test_helpers.py` | 39 | Date/time parsing, API response parsing, timezone helpers |
-| `test_sensor.py` | 23 | Sensor entities, billing cycle data, device info |
+| `test_init.py` | 114 | Coordinator, services, setup/unload, auto-import logic |
+| `test_acwd_api_mfa.py` | 63 | One-time-code challenge in login responses |
+| `test_acwd_api.py` | 56 | Login paths, get_usage_data, logout, meter discovery |
+| `test_sensor.py` | 47 | Sensor entities, billing cycle data, device info |
+| `test_acwd_api_payloads.py` | 44 | Exact request bodies, headers and URLs sent to the portal |
+| `test_config_flow_mfa.py` | 44 | Setup flow, including the verification code steps |
+| `test_helpers.py` | 43 | Date/time parsing, API response parsing, timezone helpers |
+| `test_statistics.py` | 28 | Hourly statistics import, baseline calculations |
+| `test_statistics_extended.py` | 28 | Quarter-hourly, daily statistics, edge cases |
 | `test_http_reliability.py` | 23 | HTTP timeouts, network error handling, CSRF resilience |
-| `test_statistics_extended.py` | 19 | Quarter-hourly, daily statistics, edge cases |
-| `test_statistics.py` | 18 | Hourly statistics import, baseline calculations |
+| `test_keepalive.py` | 18 | Session keepalive between polls |
+| `test_options_flow.py` | 12 | Options flow for the water rate |
+| `test_cost.py` | 11 | Hourly cost statistic |
+| `test_log_redaction.py` | 11 | Contact values and login payloads kept out of logs |
 | `test_config_flow.py` | 10 | Config UI flow, validation, error handling |
+| `test_statistics_recorder.py` | 7 | Re-imports against a real recorder |
 
 ### Custom Markers
 
@@ -241,7 +249,7 @@ pytest -m timezone     # Timezone-sensitive logic tests
 
 Tests run automatically on GitHub Actions for every push and pull request:
 
-- **Python Version**: 3.14 (required by pytest-homeassistant-custom-component)
+- **Python Version**: 3.14 (required by pytest-homeassistant)
 - **Platform**: Ubuntu latest
 - **Coverage Reporting**: Codecov and SonarQube
 
