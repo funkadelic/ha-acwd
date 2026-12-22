@@ -37,8 +37,8 @@ type ACWDConfigEntry = ConfigEntry[ACWDDataUpdateCoordinator]
 # Update interval - check for new data every hour
 UPDATE_INTERVAL = timedelta(hours=1)
 
-# The portal drops a session after about 27 idle minutes; touch it at a random point in this range
-KEEPALIVE_MINUTES = (12, 20)
+# The portal drops a session after about 20 idle minutes; 15 leaves room for a failed probe and its retry
+KEEPALIVE_MINUTES = (10, 15)
 KEEPALIVE_RETRY_MINUTES = 2
 _RANDOM = random.SystemRandom()
 
@@ -133,7 +133,7 @@ class ACWDDataUpdateCoordinator(DataUpdateCoordinator):
 
     @callback
     def async_schedule_keepalive(self, minutes: float | None = None) -> None:
-        """Probe the session again after a random 12 to 20 minutes, so the portal does not drop it between polls."""
+        """Probe the session again after a random 10 to 15 minutes, so the portal does not drop it between polls."""
         delay = (_RANDOM.uniform(*KEEPALIVE_MINUTES) if minutes is None else minutes) * 60
         self._cancel_keepalive = async_call_later(self.hass, delay, self._async_keepalive)
 

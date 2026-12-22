@@ -28,21 +28,21 @@ async def _fire_after(hass, minutes):
 
 @pytest.mark.asyncio
 class TestKeepalive:
-    """The keepalive touches the session at random 12 to 20 minute gaps and never logs in."""
+    """The keepalive touches the session at random 10 to 15 minute gaps and never logs in."""
 
     async def test_delay_is_random_within_range(self, hass):
-        """Each keepalive is scheduled a random 12 to 20 minutes out."""
+        """Each keepalive is scheduled a random 10 to 15 minutes out."""
         coordinator = _coordinator(hass)
         with (
             patch("custom_components.acwd.coordinator.async_call_later") as call_later,
-            patch("custom_components.acwd.coordinator._RANDOM.uniform", side_effect=[12.0, 19.5]) as uniform,
+            patch("custom_components.acwd.coordinator._RANDOM.uniform", side_effect=[10.0, 14.5]) as uniform,
         ):
             coordinator.async_schedule_keepalive()
             coordinator.async_schedule_keepalive()
 
-        assert KEEPALIVE_MINUTES == (12, 20)
-        uniform.assert_called_with(12, 20)
-        assert [c.args[1] for c in call_later.call_args_list] == [12 * 60, 19.5 * 60]
+        assert KEEPALIVE_MINUTES == (10, 15)
+        uniform.assert_called_with(10, 15)
+        assert [c.args[1] for c in call_later.call_args_list] == [10 * 60, 14.5 * 60]
 
     async def test_probes_session_and_reschedules(self, hass):
         """When due, the session is probed once, nothing logs in, and the next keepalive is scheduled."""
