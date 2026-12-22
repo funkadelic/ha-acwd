@@ -4,7 +4,7 @@ This document describes how to test the ACWD integration locally before deployin
 
 ## Prerequisites
 
-- Python 3.14 (required by test framework)
+- Python 3.14.2 or newer (required by test framework)
 - ACWD portal account credentials
 - A virtual environment (see [CONTRIBUTING.md](CONTRIBUTING.md) for setup)
 - Required packages: `requests`, `beautifulsoup4`

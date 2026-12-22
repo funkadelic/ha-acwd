@@ -4,7 +4,7 @@ This guide covers setting up a local development environment and submitting chan
 
 ## Prerequisites
 
-- **Python 3.14**, required by the test framework (`pytest-homeassistant`)
+- **Python 3.14.2 or newer**, required by the test framework (`pytest-homeassistant`)
 
 Check your Python version:
 
@@ -12,7 +12,7 @@ Check your Python version:
 python3 --version
 ```
 
-If you need Python 3.14, install it via [pyenv](https://github.com/pyenv/pyenv), your system package manager, or [python.org](https://www.python.org/downloads/).
+If you need Python 3.14.2 or newer, install it via [pyenv](https://github.com/pyenv/pyenv), your system package manager, or [python.org](https://www.python.org/downloads/).
 
 This repo includes a `.python-version` file, so with pyenv installed, running `pyenv install 3.14` is enough. pyenv selects 3.14 whenever you're in the project directory.
 
