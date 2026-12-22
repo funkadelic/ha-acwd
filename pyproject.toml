@@ -10,6 +10,9 @@ addopts = [
     "--cov-report=term-missing",
     "--cov-report=html",
     "-v",
+    # The harness aliases httpx before respx loads.
+    "-p",
+    "no:respx",
 ]
 markers = [
     "unit: unit tests (no network, no HA core)",

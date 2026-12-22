@@ -4,7 +4,7 @@ This guide covers setting up a local development environment and submitting chan
 
 ## Prerequisites
 
-- **Python 3.14**, required by the test framework (`pytest-homeassistant-custom-component`)
+- **Python 3.14**, required by the test framework (`pytest-homeassistant`)
 
 Check your Python version:
 
@@ -56,7 +56,7 @@ Your terminal prompt should now show `(.venv)`. You'll need to activate it each 
 pip install -r requirements.txt -r requirements-test.txt
 ```
 
-This installs the runtime dependency (`beautifulsoup4`) and the test dependencies (`pytest-homeassistant-custom-component`, `pytest-mock`, `freezegun`).
+This installs the runtime dependency (`beautifulsoup4`) and the test dependencies (`pytest-homeassistant`, `pytest-mock`, `freezegun`).
 
 ## Running Tests
 

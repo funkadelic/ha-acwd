@@ -191,7 +191,7 @@ This indicates a problem with the ACWD portal login page structure. The integrat
 
 ## Unit Tests (pytest)
 
-The integration uses [pytest-homeassistant-custom-component](https://github.com/MatthewFlamworker/pytest-homeassistant-custom-component) for testing against real Home Assistant types and fixtures. **255 tests** with **100% line and branch coverage**.
+The integration uses [pytest-homeassistant](https://pypi.org/project/pytest-homeassistant/) for testing against real Home Assistant types and fixtures. **255 tests** with **100% line and branch coverage**.
 
 ### Running Unit Tests
 
@@ -241,7 +241,7 @@ pytest -m timezone     # Timezone-sensitive logic tests
 
 Tests run automatically on GitHub Actions for every push and pull request:
 
-- **Python Version**: 3.14 (required by pytest-homeassistant-custom-component)
+- **Python Version**: 3.14 (required by pytest-homeassistant)
 - **Platform**: Ubuntu latest
 - **Coverage Reporting**: Codecov and SonarQube
 
