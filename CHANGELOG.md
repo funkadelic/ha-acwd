@@ -5,6 +5,33 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.1](https://github.com/funkadelic/ha-acwd/compare/v1.5.0...v1.5.1) (2026-12-22)
+
+
+### Fixed
+
+* check the portal session more often to avoid idle sign-outs ([#181](https://github.com/funkadelic/ha-acwd/issues/181)) ([98e6351](https://github.com/funkadelic/ha-acwd/commit/98e6351bca81578f159258dd75020ab04161237c))
+
+
+### Changed
+
+* group Dependabot patch updates separately ([#174](https://github.com/funkadelic/ha-acwd/issues/174)) ([d82295d](https://github.com/funkadelic/ha-acwd/commit/d82295db75ee58b7c1f210da4eccb750a8c4c22c))
+* pin all GitHub Actions to commit SHAs ([#180](https://github.com/funkadelic/ha-acwd/issues/180)) ([b0a3eb9](https://github.com/funkadelic/ha-acwd/commit/b0a3eb94048e09bf0060ddc24eddf513f47021be))
+* run the Sonar scan in its own job without a stored token ([#178](https://github.com/funkadelic/ha-acwd/issues/178)) ([e4bef0d](https://github.com/funkadelic/ha-acwd/commit/e4bef0dda453f9df9bfbb7627f1f4c645a2e5138))
+* update mutmut requirement from &lt;4,&gt;=3.9.0 to &gt;=3.10.0,&lt;4 ([#173](https://github.com/funkadelic/ha-acwd/issues/173)) ([d3ce51b](https://github.com/funkadelic/ha-acwd/commit/d3ce51bcf430722ccab36a128529c43a2055e437))
+
+
+### Documentation
+
+* add a security policy ([#176](https://github.com/funkadelic/ha-acwd/issues/176)) ([f74b4c2](https://github.com/funkadelic/ha-acwd/commit/f74b4c23fcef4666f54f7dd5cef0a1b5e0969557))
+* note that development needs Python 3.14.2 or newer ([#183](https://github.com/funkadelic/ha-acwd/issues/183)) ([cc0175a](https://github.com/funkadelic/ha-acwd/commit/cc0175ac398a851f72eba4f7d0633a9d69b574f1))
+
+
+### Testing
+
+* cap habluetooth below 10 ([#179](https://github.com/funkadelic/ha-acwd/issues/179)) ([b8445e2](https://github.com/funkadelic/ha-acwd/commit/b8445e2dc362b57154a038284152ba9084bc384b))
+* switch to the pytest-homeassistant harness ([#182](https://github.com/funkadelic/ha-acwd/issues/182)) ([34e7f1d](https://github.com/funkadelic/ha-acwd/commit/34e7f1dd329fac62a1abde829a99b7f63b9fa563))
+
 ## [1.5.0](https://github.com/funkadelic/ha-acwd/compare/v1.4.0...v1.5.0) (2026-12-10)
 
 
