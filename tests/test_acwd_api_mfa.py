@@ -155,9 +155,10 @@ class TestSessionResume:
         login.assert_not_called()
 
 
-def _status_response(status, raise_error=None):
+def _status_response(status, raise_error=None, location=None):
     resp = MagicMock()
     resp.status_code = status
+    resp.headers = {"Location": location} if location else {}
     if raise_error:
         resp.raise_for_status.side_effect = raise_error
     return resp
@@ -170,6 +171,27 @@ class TestSessionProbeAndCookies:
         with patch.object(client.session, "send", return_value=_status_response(302)) as send:
             assert client.session_valid() is False
         assert send.call_args.kwargs["allow_redirects"] is False
+        assert send.call_count == 2
+
+    def test_session_valid_retries_a_refusal_with_the_original_cookies(self, caplog):
+        client = _make_client()
+        client.restore_session({"ASP.NET_SessionId": "abc", "ApplicationGatewayAffinity": "gw1"})
+        sent = []
+
+        def _send(prepared, **_kwargs):
+            sent.append(prepared.headers["Cookie"])
+            if len(sent) == 1:
+                client.session.cookies.set("ApplicationGatewayAffinity", "gw2", domain="portal.acwd.org", path="/")
+                return _status_response(302, location="/portal/default.aspx?token=sekrit")
+            return _usage_page_response()
+
+        with caplog.at_level(logging.INFO), patch.object(client.session, "send", side_effect=_send):
+            assert client.session_valid() is True
+        assert sent[0] == sent[1]
+        assert client.session_cookies == {"ASP.NET_SessionId": "abc", "ApplicationGatewayAffinity": "gw1"}
+        assert "redirected to /portal/default.aspx (status 302)" in caplog.text
+        assert "cookies changed: ApplicationGatewayAffinity)" in caplog.text
+        assert not any(secret in caplog.text for secret in ("sekrit", "gw1", "gw2", "abc"))
 
     def test_session_valid_login_page_at_200_is_expired(self):
         client = _make_client()

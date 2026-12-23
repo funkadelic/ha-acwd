@@ -737,7 +737,23 @@ class ACWDClient:
         return {name: value for name, value in jar.items() if name in SESSION_COOKIE_NAMES}
 
     def session_valid(self):
-        """True if the portal still serves the usage page rather than the login page; network errors propagate."""
+        """True if the portal still accepts the session; a refusal is probed twice, network errors propagate."""
+        jar = self.session.cookies.copy()
+        before = self.session_cookies
+        if self._probe_session():
+            return True
+        after = self.session_cookies
+        changed = sorted(name for name in before.keys() | after.keys() if before.get(name) != after.get(name))
+        _LOGGER.info("Session probe refused (cookies changed: %s); probing once more", ", ".join(changed) or "none")
+        # The refusal may have replaced the session or gateway cookies, so retry with the original ones.
+        self.session.cookies = jar
+        if self._probe_session():
+            _LOGGER.info("Second session probe succeeded; keeping the session")
+            return True
+        return False
+
+    def _probe_session(self):
+        """True if the portal serves the usage page rather than the login page."""
         url = f"{self.base_url}{PAGE_USAGE}"
         try:
             response = self.session.get(url, timeout=HTTP_TIMEOUT, allow_redirects=False)
@@ -746,11 +762,13 @@ class ACWDClient:
             raise
         if response.status_code == 200:
             if BeautifulSoup(response.text, PARSER_HTML).find("input", {"id": FIELD_LOGIN_PASSWORD}):
-                _LOGGER.info("Session probe returned the login page; session expired")
+                _LOGGER.info("Session probe returned the login page")
                 return False
             return True
         if 300 <= response.status_code < 400:
-            _LOGGER.info("Session probe redirected (status %s); session expired", response.status_code)
+            # Path only: the query string could carry a token.
+            target = urlparse(response.headers.get("Location", "")).path
+            _LOGGER.info("Session probe redirected to %s (status %s)", target or "unknown", response.status_code)
             return False
         response.raise_for_status()
         return False
