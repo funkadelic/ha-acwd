@@ -10,7 +10,7 @@ import pytest
 import requests
 from requests.cookies import extract_cookies_to_jar
 
-from custom_components.acwd.acwd_api import InvalidCredentials, MfaRequired, SessionExpired
+from custom_components.acwd.acwd_api import PROBE_RETRY_DELAY, InvalidCredentials, MfaRequired, SessionExpired
 from custom_components.acwd.const import MFA_CHANNEL_EMAIL, MFA_CHANNEL_SMS
 from tests.helpers import make_client as _make_client
 from tests.helpers import make_logged_in_client as _make_logged_in_client
@@ -25,6 +25,13 @@ from tests.test_acwd_api import (
 
 PHONE = "XXXXXX9876"
 EMAIL = "t*****9@example.com"
+
+
+@pytest.fixture(autouse=True)
+def probe_sleep():
+    """Skip the wait between session probes."""
+    with patch("custom_components.acwd.acwd_api.time") as mock_time:
+        yield mock_time.sleep
 
 
 def _resp(inner):
@@ -173,7 +180,7 @@ class TestSessionProbeAndCookies:
         assert send.call_args.kwargs["allow_redirects"] is False
         assert send.call_count == 2
 
-    def test_session_valid_retries_a_refusal_with_the_original_cookies(self, caplog):
+    def test_session_valid_retries_a_refusal_with_the_original_cookies(self, caplog, probe_sleep):
         client = _make_client()
         client.restore_session({"ASP.NET_SessionId": "abc", "ApplicationGatewayAffinity": "gw1"})
         sent = []
@@ -181,8 +188,10 @@ class TestSessionProbeAndCookies:
         def _send(prepared, **_kwargs):
             sent.append(prepared.headers["Cookie"])
             if len(sent) == 1:
+                probe_sleep.assert_not_called()
                 client.session.cookies.set("ApplicationGatewayAffinity", "gw2", domain="portal.acwd.org", path="/")
                 return _status_response(302, location="/portal/default.aspx?token=sekrit")
+            probe_sleep.assert_called_once_with(PROBE_RETRY_DELAY)
             return _usage_page_response()
 
         with caplog.at_level(logging.INFO), patch.object(client.session, "send", side_effect=_send):

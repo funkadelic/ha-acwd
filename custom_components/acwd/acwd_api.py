@@ -24,6 +24,7 @@ Exception handling patterns:
 """
 
 import logging
+import time
 from urllib.parse import urlparse
 
 import requests
@@ -99,6 +100,10 @@ class SessionExpired(Exception):
 
     def __init__(self):
         super().__init__("portal session expired")
+
+
+# Seconds to wait before probing a refused session again, so a brief portal hiccup can clear
+PROBE_RETRY_DELAY = 10
 
 
 class ACWDClient:
@@ -744,9 +749,14 @@ class ACWDClient:
             return True
         after = self.session_cookies
         changed = sorted(name for name in before.keys() | after.keys() if before.get(name) != after.get(name))
-        _LOGGER.info("Session probe refused (cookies changed: %s); probing once more", ", ".join(changed) or "none")
+        _LOGGER.info(
+            "Session probe refused (cookies changed: %s); probing again in %s seconds",
+            ", ".join(changed) or "none",
+            PROBE_RETRY_DELAY,
+        )
         # The refusal may have replaced the session or gateway cookies, so retry with the original ones.
         self.session.cookies = jar
+        time.sleep(PROBE_RETRY_DELAY)  # runs in the executor
         if self._probe_session():
             _LOGGER.info("Second session probe succeeded; keeping the session")
             return True
