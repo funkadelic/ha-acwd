@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.2](https://github.com/funkadelic/ha-acwd/compare/v1.5.1...v1.5.2) (2026-12-27)
+
+
+### Changed
+
+* bump actions/create-github-app-token from 3.4.0 to 3.5.0 ([#186](https://github.com/funkadelic/ha-acwd/issues/186)) ([0a02cb0](https://github.com/funkadelic/ha-acwd/commit/0a02cb08a4fc962d925d521821608bea1f62938e))
+* bump googleapis/release-please-action ([#185](https://github.com/funkadelic/ha-acwd/issues/185)) ([35da051](https://github.com/funkadelic/ha-acwd/commit/35da05193454066c982541d8eaf6a3028e2b2750))
+* bump pytest-homeassistant ([#188](https://github.com/funkadelic/ha-acwd/issues/188)) ([5112bce](https://github.com/funkadelic/ha-acwd/commit/5112bce34f02aabdd9f138d082068f7c3c3bb36a))
+* bump SonarSource/sonarqube-scan-action from 8.5.1 to 9.0.0 ([#187](https://github.com/funkadelic/ha-acwd/issues/187)) ([442d83e](https://github.com/funkadelic/ha-acwd/commit/442d83ecd2312577df39e3ab7d345a86432381db))
+
 ## [1.5.1](https://github.com/funkadelic/ha-acwd/compare/v1.5.0...v1.5.1) (2026-12-22)
 
 
