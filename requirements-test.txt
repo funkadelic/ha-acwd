@@ -1,7 +1,7 @@
 # Testing dependencies for ACWD Home Assistant Integration
 # The bluetooth extra pins habluetooth to Home Assistant's version; the harness fails
 # on habluetooth 10. Each harness release pins one exact Home Assistant version.
-pytest-homeassistant[bluetooth]==2026.12.2
+pytest-homeassistant[bluetooth]==2026.12.3
 pytest-cov==7.1.0
 pytest-mock>=3.17.0
 freezegun>=1.5.2
